@@ -1,6 +1,8 @@
-from src.model.Models import USER_CONFIG
 from pathlib import Path
+
 import yaml
+
+from src.model.Models import USER_CONFIG
 
 
 def read_config(path: str | Path) -> USER_CONFIG:

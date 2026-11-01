@@ -1,8 +1,10 @@
 from pathlib import Path
-from src.model.Models import LAYER, VMODEL
-from pandas import read_csv, DataFrame, concat
-from numpy import array_equal, allclose, arange
 from shutil import copy
+
+from numpy import allclose, arange, array_equal
+from pandas import DataFrame, concat, read_csv
+
+from src.model.Models import LAYER, VMODEL
 
 
 def read_vmodel(vmodel_file: str | Path) -> VMODEL:
@@ -12,7 +14,7 @@ def read_vmodel(vmodel_file: str | Path) -> VMODEL:
             if l == 0:
                 vmodel.model_name = line.strip()
             elif l == 1:
-                vmodel.n_layers, header = [
+                vmodel.n_layers, _header = [
                     int(v) if i == 0 else v for i, v in enumerate(line.split())
                 ]
             elif 1 < l < vmodel.n_layers + 2:
@@ -35,12 +37,31 @@ def simplify_model(
     averaged_modelfile,
     simplified_modelfile,
     velocity_threshold=0.2,
+    depth_threshold=None,
 ):
     """
     Calculate the average velocity model from the last inversion
     iteration and simplify it by merging adjacent layers.
 
     The first layer is always preserved and is never merged.
+
+    Two adjacent layers can be merged based on either of the following
+    criteria:
+
+    1. Velocity criterion:
+       The absolute velocity differences between adjacent layers are
+       smaller than or equal to ``velocity_threshold``.
+
+       If Vs exists, both Vp and Vs must satisfy this criterion.
+
+    2. Depth criterion:
+       If ``depth_threshold`` is specified, layers whose depth
+       separation is smaller than or equal to ``depth_threshold`` can
+       also be merged.
+
+       When a merge occurs because of the depth criterion, the depth
+       of the resulting layer is set to the mean of the two original
+       depths.
 
     Vs is optional. If no Vs model (model=2) is present, the
     simplification is performed using Vp only.
@@ -69,19 +90,27 @@ def simplify_model(
 
     velocity_threshold : float, default=0.2
         Maximum absolute velocity difference between two adjacent
-        layers for merging.
+        layers for velocity-based merging.
 
-        If Vs exists, a merge occurs only when both conditions
-        are satisfied:
+        If Vs exists, both conditions must be satisfied:
 
             abs(dVp) <= velocity_threshold
             abs(dVs) <= velocity_threshold
 
-        If Vs does not exist, only:
+    depth_threshold : float or None, default=None
+        Maximum depth separation between two adjacent layers for
+        depth-based merging.
 
-            abs(dVp) <= velocity_threshold
+        If specified, two adjacent layers are merged when their depth
+        separation is smaller than or equal to this value.
 
-        is required.
+        A depth-based merge does not require the velocity criterion
+        to be satisfied.
+
+        When a depth-based merge occurs, the depth of the resulting
+        layer is the mean of the two layer depths.
+
+        If None, depth-based merging is disabled.
 
     Returns
     -------
@@ -115,23 +144,29 @@ def simplify_model(
     if velocity_threshold < 0:
         raise ValueError("velocity_threshold must be >= 0.")
 
+    if depth_threshold is not None and depth_threshold < 0:
+        raise ValueError("depth_threshold must be >= 0 or None.")
+
+    # Work on a copy so the input DataFrame is never modified.
     data = df.copy()
 
     # =============================================================
     # 2. Select last inversion iteration
     # =============================================================
 
-    state_type = (
-        "final_state"
-        if "final_state" in data.state_type.values
-        else "iteration"
-    )
-
-    last_iteration = data[data.state_type == state_type].iteration.max()
-
-    data = data[
-        (data["iteration"] == last_iteration) & (data.state_type == state_type)
-    ].copy()
+    # valid = data[data["state_type"].isin(["iteration", "final_state"])]
+    # max_iter = valid["iteration"].max()
+    # if "final_state" in valid.loc[
+    #     valid["iteration"] == max_iter, "state_type"
+    # ].values:
+    #     selected_state = "final_state"
+    # else:
+    #     selected_state = "iteration"
+    
+    # data = valid.loc[
+    #     (valid["iteration"] == max_iter) &
+    #     (valid["state_type"] == selected_state)
+    # ].copy() 
 
     # =============================================================
     # 3. Check Vp and Vs availability
@@ -139,11 +174,11 @@ def simplify_model(
 
     models = set(data["model"].unique())
 
-    # Vp is mandatory
+    # Vp is mandatory.
     if 1 not in models:
         raise ValueError("No Vp model found (model=1).")
 
-    # Vs is optional
+    # Vs is optional.
     has_vs = 2 in models
 
     # =============================================================
@@ -198,7 +233,7 @@ def simplify_model(
             vp["depth"].to_numpy(),
             vs["depth"].to_numpy(),
         ):
-            raise ValueError("Vp and Vs have different averaged layer depths.")
+            vs["depth"] = vp["depth"].copy()
 
     # =============================================================
     # 7. Construct averaged DataFrame
@@ -206,7 +241,7 @@ def simplify_model(
 
     average_vp = DataFrame(
         {
-            "iteration": last_iteration,
+            # "iteration": max_iter,
             "model": 1,
             "layer": vp["layer"],
             "depth": vp["depth"],
@@ -218,7 +253,7 @@ def simplify_model(
 
         average_vs = DataFrame(
             {
-                "iteration": last_iteration,
+                # "iteration": max_iter,
                 "model": 2,
                 "layer": vs["layer"],
                 "depth": vs["depth"],
@@ -251,7 +286,6 @@ def simplify_model(
     )
 
     if has_vs:
-
         layers["vs"] = vs["velocity"].to_numpy(dtype=float)
 
     # =============================================================
@@ -284,28 +318,58 @@ def simplify_model(
             deeper = layers.iloc[i + 1]
 
             # -----------------------------------------------------
-            # Vp velocity difference
+            # A. Vp velocity difference
             # -----------------------------------------------------
 
             dvp = abs(deeper["vp"] - current["vp"])
 
             # -----------------------------------------------------
-            # Merge criterion
+            # B. Velocity-based merge criterion
             # -----------------------------------------------------
 
             if has_vs:
 
                 dvs = abs(deeper["vs"] - current["vs"])
 
-                merge = dvp <= velocity_threshold and dvs <= velocity_threshold
+                velocity_merge = (
+                    dvp <= velocity_threshold and dvs <= velocity_threshold
+                )
 
             else:
 
-                merge = dvp <= velocity_threshold
+                velocity_merge = dvp <= velocity_threshold
 
-            # -------------------------------------------------
-            # Merge current layer into deeper layer
-            # -------------------------------------------------
+            # -----------------------------------------------------
+            # C. Depth-based merge criterion
+            # -----------------------------------------------------
+
+            depth_difference = deeper["depth"] - current["depth"]
+
+            if depth_threshold is not None:
+
+                depth_merge = depth_difference <= depth_threshold
+
+            else:
+
+                depth_merge = False
+
+            # -----------------------------------------------------
+            # D. Final merge criterion
+            #
+            # Merge if EITHER:
+            #
+            #   velocity criterion is satisfied
+            #
+            # OR
+            #
+            #   depth criterion is satisfied.
+            # -----------------------------------------------------
+
+            merge = velocity_merge or depth_merge
+
+            # -----------------------------------------------------
+            # E. Perform merge
+            # -----------------------------------------------------
 
             if merge:
 
@@ -330,13 +394,27 @@ def simplify_model(
                     ] = (current["vs"] + deeper["vs"]) / 2.0
 
                 # -------------------------------------------------
-                # Keep the TOP depth of the first layer
+                # Determine new depth
+                #
+                # If the merge was caused by the depth criterion,
+                # use the mean depth.
+                #
+                # Otherwise preserve the original behavior and
+                # use the top depth of the current layer.
                 # -------------------------------------------------
+
+                if depth_merge:
+
+                    merged_depth = (current["depth"] + deeper["depth"]) / 2.0
+
+                else:
+
+                    merged_depth = current["depth"]
 
                 layers.at[
                     layers.index[i + 1],
                     "depth",
-                ] = current["depth"]
+                ] = merged_depth
 
                 # -------------------------------------------------
                 # Remove current layer
@@ -348,7 +426,8 @@ def simplify_model(
 
                 changed = True
 
-                # Do NOT increment i
+                # -------------------------------------------------
+                # Do NOT increment i.
                 #
                 # The newly merged layer must be tested against
                 # the next deeper layer.
@@ -373,7 +452,7 @@ def simplify_model(
 
     final_vp = DataFrame(
         {
-            "iteration": last_iteration,
+            # "iteration": max_iter,
             "model": 1,
             "layer": layers["layer"],
             "depth": layers["depth"],
@@ -385,7 +464,7 @@ def simplify_model(
 
         final_vs = DataFrame(
             {
-                "iteration": last_iteration,
+                # "iteration": max_iter,
                 "model": 2,
                 "layer": layers["layer"],
                 "depth": layers["depth"],
@@ -419,6 +498,10 @@ def simplify_model(
         index=False,
     )
 
+    # =============================================================
+    # 13. Return results
+    # =============================================================
+
     return average_df, final_df
 
 
@@ -451,14 +534,14 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
     last_layer_dmp = config.SYNTHETIC_MODELS.last_layer_dmp
     vmodel = VMODEL.model_construct()
     model_df = read_csv(simplified_modelfile)
+    vmodel.model_name = "Simplified"
+    vmodel.n_layers = (
+        int(model_df.shape[0] / 2)
+        if 2 in model_df.model.values
+        else model_df.shape[0]
+    )    
     for r, row in model_df.iterrows():
         if row.model == 1:
-            vmodel.model_name = "Simplified"
-            vmodel.n_layers = (
-                int(model_df.shape[0] / 2)
-                if 2 in model_df.model.values
-                else model_df.shape[0]
-            )
             layer = LAYER.model_validate(
                 {
                     "vel": row.velocity,
@@ -476,7 +559,7 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
             )
             vmodel.layers_vp.append(layer)
         elif row.model == 2:
-            vmodel.n_layers /= 2
+            # vmodel.n_layers /= 2
             layer = LAYER.model_validate(
                 {
                     "vel": row.velocity,
@@ -526,10 +609,10 @@ def prepare_model(config, stage_n, run_n=None):
     elif stage_n == 2:
 
         # inputs
-        run_n = config.STAGE_01.n_runs
+        pre_run_n = config.STAGE_01.n_runs
         model_input = (
             Path("outputs/stage_01")
-            / f"run_{run_n:02d}"
+            / f"run_{pre_run_n:02d}"
             / "summary"
             / "model.mod"
         )
@@ -611,7 +694,7 @@ def finalized_inverted_models(config, stage_n, run_n):
     run_dir = root / f"run_{run_n:02d}"
 
     # inputs
-    omodel_files = sorted(run_dir.rglob("velocity_summary.csv"))
+    omodels_files = sorted(run_dir.rglob("velocity_summary.csv"))
 
     # outputs
     averaged_modelfile = run_dir / "summary" / "averaged.csv"
@@ -619,11 +702,32 @@ def finalized_inverted_models(config, stage_n, run_n):
     final_modelfile = run_dir / "summary" / "model.mod"
 
     # processing
-    omodels = [read_csv(i) for i in omodel_files]
+    omodels = []
+    for omodel_file in omodels_files:
+        omodel = read_csv(omodel_file)
+        valid = omodel[omodel["state_type"].isin(["iteration", "final_state"])]
+        max_iter = valid["iteration"].max()
+        if "final_state" in valid.loc[
+            valid["iteration"] == max_iter, "state_type"
+        ].values:
+            selected_state = "final_state"
+        else:
+            selected_state = "iteration"
+        
+        omodel = valid.loc[
+            (valid["iteration"] == max_iter) &
+            (valid["state_type"] == selected_state)
+        ]        
+        omodels.append(omodel)    
     omodels = concat(omodels)
 
-    merge_thr = config.SYNTHETIC_MODELS.merging_threshold_km_s
+    velocity_threshold = config.SYNTHETIC_MODELS.velocity_threshold
+    depth_threshold = config.SYNTHETIC_MODELS.depth_threshold
     simplify_model(
-        omodels, averaged_modelfile, simplified_modelfile, merge_thr
+        omodels,
+        averaged_modelfile,
+        simplified_modelfile,
+        velocity_threshold,
+        depth_threshold,
     )
     simplified2vmodel(config, simplified_modelfile, final_modelfile)

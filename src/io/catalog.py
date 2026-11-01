@@ -1,35 +1,77 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
-
-from obspy import UTCDateTime as utc
-from obspy.core.event import (
-    Catalog,
-    Event,
-    Origin,
-    Magnitude,
-    Pick,
-    Arrival,
-    WaveformStreamID,
-)
-
-from obspy import read_events
-from pandas import DataFrame, read_csv
-from src.io.select3D import select_events_3d
-from datetime import timezone
-from obspy.geodetics.base import gps2dist_azimuth as gps
-from obspy.geodetics.base import kilometer2degrees as k2d
-from shutil import copy
-
-
+import warnings
 from datetime import datetime as dt
 from math import sqrt
-from numpy import nan, random
+from pathlib import Path
+from shutil import copy
 
-import warnings
+from numpy import nan, random
+from obspy import UTCDateTime as utc
+from obspy import read_events
+from obspy.core.event import (
+    Catalog,
+    Magnitude,
+    Origin,
+)
+from obspy.core.event.base import QuantityError
+from obspy.core.event.origin import OriginQuality
+from obspy.geodetics.base import gps2dist_azimuth as gps
+from obspy.geodetics.base import kilometer2degrees as k2d
+from pandas import DataFrame, read_csv
+
+from src.io.select3D import select_events_3d
 
 warnings.filterwarnings("ignore")
+
+
+def check_qc(config, catalog):
+
+    lat_min, lat_max = config.STUDY_AREA.min_lat, config.STUDY_AREA.max_lat
+    lon_min, lon_max = config.STUDY_AREA.min_lon, config.STUDY_AREA.max_lon
+
+    quilified_cat = catalog.copy()
+
+    n_bad_events = 0
+    n_bad_phases = 0
+
+    for event in catalog:
+
+        po = event.preferred_origin()
+
+        if (
+            (po.latitude < lat_min)
+            or (po.latitude > lat_max)
+            or (po.longitude < lon_min)
+            or (po.longitude > lon_max)
+        ):
+            quilified_cat.events.remove(event)
+            # print(f"+++ QC removed event {po.time} -> is outside of the study area!")
+            n_bad_events += 1
+            continue
+
+    for event in quilified_cat:
+
+        po = event.preferred_origin()
+        arrivals = po.arrivals.copy()
+
+        for arrival in arrivals:
+
+            pick = arrival.pick_id.get_referred_object()
+            dt = pick.time - po.time
+
+            if dt < 0.0 or abs(dt) > 1e3:
+
+                po.arrivals.remove(arrival)
+                event.picks.remove(pick)
+
+                n_bad_phases += 1
+
+    print(f"+++ {n_bad_events} unqulified events have been removed!")
+    print(f"+++ {n_bad_phases} inconsistent phases have been removed!")
+
+    return quilified_cat
 
 
 def get_picks_info(event, eid, station_inpfile=Path("inputs/stations.csv")):
@@ -57,6 +99,12 @@ def get_picks_info(event, eid, station_inpfile=Path("inputs/stations.csv")):
     for arrival in origin.arrivals:
         phase = (arrival.phase or "").upper()
         if not phase or phase[0] not in "PS" or arrival.pick_id is None:
+            continue
+        elif phase.startswith("P"):
+            phase = "P"
+        elif phase.startswith("S"):
+            phase = "S"
+        else:
             continue
 
         pick = arrival.pick_id.get_referred_object()
@@ -93,13 +141,20 @@ def summarize_catalog(config):
     cat_inpfile = config.INPUTS.catalog
 
     # outputs
-    cat_outfile = Path("inputs/catalog.csv")
+    cat_qc_outfile = Path("inputs/catalog_qc.out")
+    cat_outfile = Path("inputs/catalog_qc.csv")
 
     # processing
-    cat = read_events(cat_inpfile)
+    if not cat_qc_outfile.exists() or config.INPUTS.qc_check:
+        cat = read_events(cat_inpfile)
+        cat_qulified = check_qc(config, cat)
+        cat_qulified.write(
+            cat_qc_outfile, format="NORDIC", nordic_format="NEW"
+        )
+    else:
+        cat_qulified = read_events(cat_qc_outfile)
     data = []
-    for eid, event in enumerate(cat, 1):
-        eid = eid
+    for eid, event in enumerate(cat_qulified, 1):
         po = event.preferred_origin() or event.origins[0]
         pm = event.preferred_magnitude() or None
         ort = po.time
@@ -134,7 +189,8 @@ def summarize_catalog(config):
         data.extend(phase_info)
     cat_df = DataFrame(data)
     cat_df.to_csv(cat_outfile, index=False, float_format="%.3f")
-    return cat
+
+    return cat_qulified
 
 
 def select(
@@ -143,10 +199,18 @@ def select(
 
     # process
     df = read_csv(catalog_sum_file)
-    df.dropna(subset=["ort"], inplace=True)
+    df.dropna(subset=["ort", "lat", "lon", "dep"], inplace=True)
+
     mask = df["lat"].between(
-        config.STUDY_AREA.min_lat, config.STUDY_AREA.max_lat
-    ) & df["lon"].between(config.STUDY_AREA.min_lon, config.STUDY_AREA.max_lon)
+        config.STUDY_AREA.min_lat,
+        config.STUDY_AREA.max_lat
+    ) & df["lon"].between(
+        config.STUDY_AREA.min_lon,
+        config.STUDY_AREA.max_lon
+    ) & df["dep"].between(
+        config.STUDY_AREA.min_dep,
+        config.STUDY_AREA.max_dep
+    )
 
     limits = (
         ("erh", config.EVENT_SELECTION.max_horizontal_error_km, "le"),
@@ -155,27 +219,38 @@ def select(
         ("gap", config.EVENT_SELECTION.max_gap_deg, "le"),
         ("nst", config.EVENT_SELECTION.min_used_stations, "ge"),
     )
+
     for column, limit, operator in limits:
+
         if limit is None:
+
             continue
+
         comparison = (
             df[column] <= limit if operator == "le" else df[column] >= limit
         )
+
         mask &= comparison | df[column].isna()
 
     filtered = df[mask].copy()
     selected = select_events_3d(filtered, config)
+
     selected.to_csv(select_csv_outfile, index=False, float_format="%.3f")
+
     cat_sel = Catalog()
+
     for eid in selected.eid:
-        event = catalog[int(eid)-1]
+
+        event = catalog[int(eid) - 1]
+
         cat_sel.events.append(event)
+
     cat_sel.write(
         select_cat_outfile,
         format="NORDIC",
-        high_accuracy=False,
-        nordic_format="OLD",
+        nordic_format="NEW",
     )
+
     return cat_sel
 
 
@@ -187,6 +262,26 @@ def make_origin(origin_data):
         depth=(
             origin_data["depth_km"] * 1000.0
             if origin_data["depth_km"]
+            else None
+        ),
+        latitude_errors=(
+            QuantityError(k2d(origin_data["latitude_errors"]))
+            if origin_data["latitude_errors"]
+            else None
+        ),
+        longitude_errors=(
+            QuantityError(k2d(origin_data["longitude_errors"]))
+            if origin_data["longitude_errors"]
+            else None
+        ),
+        depth_errors=(
+            QuantityError(origin_data["depth_errors"] * 1e3)
+            if origin_data["depth_errors"]
+            else None
+        ),
+        quality=(
+            OriginQuality(azimuthal_gap=origin_data["gap"])
+            if origin_data["gap"]
             else None
         ),
     )
@@ -201,70 +296,119 @@ def make_magnitude(origin_data):
     return magnitude
 
 
-def make_catalog(events_df):
-    catalog = Catalog()
+def make_catalog(events_df, catalog):
+
+    catalog_final = Catalog()
+
     events_df.replace({nan: None}, inplace=True)
+
     for eid, event_df in events_df.groupby(["eid"]):
 
         event_info = event_df.iloc[-1]
-        event = Event()
+        eid = eid[-1] - 1
+
+        # event = Event()
+
+        event = catalog.events[eid].copy()
+        po = event.preferred_origin()
+        arrivals = po.arrivals
+                
+        event_df = event_df.set_index(['sta', 'pha'])
+        for arrival in arrivals:
+            pick = arrival.pick_id.get_referred_object()
+            sta = pick.waveform_id.station_code
+            pha = ("P"
+                   if "P" in pick.phase_hint.upper()
+                   else "S" if "S" in pick.phase_hint.upper()
+                   else None
+                   )
+            try: 
+                row = event_df.loc[(sta, pha)]
+                arrival.time_residual = row.res
+            except KeyError:
+                continue
+                
 
         if not event_info.ort:
+
             origin_data = {
                 "time": utc(1900, 1, 1),
                 "latitude": 0,
                 "longitude": 0,
                 "depth_km": 0,
                 "magnitude": 0,
+                "latitude_errors": None,
+                "longitude_errors": None,
+                "depth_errors": None,
+                "gap": None,                
             }
+            po.arrivas = []
+            event.picks = []
+
         else:
+
             origin_data = {
                 "time": utc(event_info.ort),
                 "latitude": event_info.lat,
                 "longitude": event_info.lon,
                 "depth_km": event_info.dep,
                 "magnitude": event_info.mag,
+                "latitude_errors": event_info.ery,
+                "longitude_errors": event_info.erx,
+                "depth_errors": event_info.erz,
+                "gap": event_info.gap,
             }
 
         origin = make_origin(origin_data)
         event.origins.append(origin)
         event.preferred_origin_id = origin.resource_id
+        event.preferred_origin().arrivals = arrivals
+        event.origins = [event.preferred_origin()]
 
         magnitude = make_magnitude(origin_data)
         event.magnitudes.append(magnitude)
         event.preferred_magnitude_id = magnitude.resource_id
-        catalog.events.append(event)
 
-        for r, row in event_df.iterrows():
-            if row.ptt == None:
-                continue
-            pick = Pick(
-                time=origin_data["time"] + row.ptt,
-                waveform_id=WaveformStreamID(station_code=row.sta),
-                phase_hint=row.pha,
-                evaluation_mode="automatic",
-            )
-            pick.extra = {
-                "nordic_pick_weight": {
-                    "value": row.wet or 0,
-                    "namespace": "velest",
-                }
-            }
-            event.picks.append(pick)
 
-            arrival = Arrival(
-                pick_id=pick.resource_id,
-                phase=row.pha,
-                time_residual=row.res,
-            )
-            origin.arrivals.append(arrival)
-    return catalog
+        catalog_final.events.append(event)
+
+        # for r, row in event_df.iterrows():
+
+        #     if row.ptt == None:
+
+        #         continue
+
+        #     pick = Pick(
+        #         time=origin_data["time"] + row.ptt,
+        #         waveform_id=WaveformStreamID(station_code=row.sta),
+        #         phase_hint=row.pha,
+        #         evaluation_mode="automatic",
+        #     )
+
+        #     pick.extra = {
+        #         "nordic_pick_weight": {
+        #             "value": row.wet or 0,
+        #             "namespace": "velest",
+        #         }
+        #     }
+
+        #     event.picks.append(pick)
+
+        #     arrival = Arrival(
+        #         pick_id=pick.resource_id,
+        #         phase=row.pha,
+        #         time_residual=row.res,
+        #     )
+
+        #     origin.arrivals.append(arrival)
+
+    return catalog_final
 
 
 def catalog_to_cnv(
     catalog,
     stations_inpfile,
-    root_out,
+    unused_stations_outfile,
     cnv_outfile,
     use_pick_time_errors=False,
 ):
@@ -280,10 +424,6 @@ def catalog_to_cnv(
     use_pick_time_errors : bool
         Convert pick.time_errors.uncertainty to VELEST weights.
     """
-
-    # outputs
-    root_out = Path(root_out)
-    unused_st_file = root_out / "unused_st.csv"
 
     # processing
     stations_df = read_csv(stations_inpfile)
@@ -307,7 +447,7 @@ def catalog_to_cnv(
             else:
                 magnitude = 0.0
 
-            ot = origin.time.datetime.replace(tzinfo=timezone.utc)
+            ort = origin.time
 
             lat = abs(origin.latitude)
             lon = abs(origin.longitude)
@@ -322,13 +462,11 @@ def catalog_to_cnv(
             # -------------------------
 
             header = (
-                f"{ot:%y%m%d} "
-                f"{ot:%H%M} "
-                f"{ot.second + ot.microsecond/1e6:05.2f} "
-                f"{lat:7.4f}{ns} "
-                f"{lon:8.4f}{ew} "
-                f"{depth:7.2f}  "
-                f"{magnitude:5.2f}"
+                f"{ort.strftime('%y%m%d %H%M %S.%f')[:-4]}"
+                f"{lat:8.4f}{ns}"
+                f"{lon:9.4f}{ew}"
+                f"{depth:7.2f}"
+                f"{magnitude:7.2f}"
             )
 
             f.write(header + "\n")
@@ -346,10 +484,18 @@ def catalog_to_cnv(
                 if sta.strip() not in station_codes:
                     unused_st.append(sta.strip())
                     continue
-                if not arrival.phase or not arrival.phase.strip():
+                phase = (arrival.phase or "").upper()
+                if not phase or phase[0] not in "PS" or arrival.pick_id is None:
                     continue
-                phase = arrival.phase.upper()[0]
+                elif phase.startswith("P"):
+                    phase = "P"
+                elif phase.startswith("S"):
+                    phase = "S"
+                else:
+                    continue
                 tt = pick.time - origin.time
+                if tt < 0.0 or abs(tt) > 99.9:
+                    continue
                 weight = default_weight
                 # 1. Nordic operator weight (highest priority)
                 if (
@@ -358,8 +504,8 @@ def catalog_to_cnv(
                 ):
                     try:
                         weight = int(pick.extra["nordic_pick_weight"]["value"])
-                    except Exception:
-                        pass
+                    except KeyError:
+                        weight = 0
 
                 # 2. Otherwise derive from pick uncertainty
                 elif use_pick_time_errors and pick.time_errors:
@@ -383,8 +529,7 @@ def catalog_to_cnv(
                 repetitions.append(rep)
 
             # six observations per line
-            for i in range(0, len(observations), 6):
-                f.write("".join(observations[i : i + 6]) + "\n")
+            f.writelines("".join(observations[i : i + 6]) + "\n" for i in range(0, len(observations), 6))
 
             f.write("\n")
 
@@ -392,7 +537,7 @@ def catalog_to_cnv(
 
     unused_st = sorted(set(unused_st))
     unused_st_df = DataFrame({"code": unused_st})
-    with open(unused_st_file, "w") as f:
+    with open(unused_stations_outfile, "w") as f:
         f.write(
             "# Stations in the catalog but outside the specified region are listed below:\n"
         )
@@ -407,7 +552,8 @@ def get_eid(line):
 def add_origin(line, header):
     date = re.sub(r"\s+", "0", line[1:7])
     time = re.sub(r"\s+", "0", line[8:20])
-    ort = dt.strptime(" ".join([date, time]), "%y%m%d %H:%M:%S.%f")
+    time = time.replace("60.000", "59.999")   
+    ort = dt.strptime(f"{date} {time}", "%y%m%d %H:%M:%S.%f")
     lat = float(line[21:28])
     lon = float(line[30:37])
     dep = float(line[39:46])
@@ -439,12 +585,12 @@ def add_statistics(line, header):
     erz = float(args[2])
     erh = sqrt(erx**2 + ery**2)
 
-    header.update({"erh": erh, "erz": erz})
+    header.update({"erx": erx, "ery": ery, "erh": erh, "erz": erz})
     return header
 
 
 def add_phase_info(line):
-    sta = line[2:6]
+    sta = line[2:6].strip()
     dis = float(line[7:11])
     azm = float(line[12:15])
     pha = line[21:23].strip()
@@ -504,12 +650,10 @@ def summarize_single_events(single_events_file, sum_outfile):
     return events_df
 
 
-def convert_single_events(single_events_file, cat_outfile, sum_outfile):
+def convert_single_events(single_events_file, catalog, cat_outfile, sum_outfile):
     events_df = summarize_single_events(single_events_file, sum_outfile)
-    catalog = make_catalog(events_df)
-    catalog.write(
-        cat_outfile, format="NORDIC", high_accuracy=False, nordic_format="OLD"
-    )
+    catalog = make_catalog(events_df, catalog)
+    catalog.write(cat_outfile, format="NORDIC", nordic_format="NEW")
     return catalog
 
 
@@ -519,7 +663,7 @@ def cnv2csv(cnv_inpfile, csv_outfile):
         for line in fo:
             if len(line) > 35 and line[25] in "SN" and line[35] in "EW":
                 ort = line[:17]
-                ort = ort[:-5]+"59.99" if ort[-5] == "6" else ort
+                ort = ort[:-5] + "59.99" if ort[-5] == "6" else ort
                 ort = dt.strptime(ort, "%y%m%d %H%M %S.%f")
                 lat = float(line[18:25])
                 lon = float(line[27:35])
@@ -540,7 +684,7 @@ def cnv2csv(cnv_inpfile, csv_outfile):
     )
 
 
-def reselect_best(config, stage_n):
+def reselect_best(config, catalog, stage_n):
 
     rootpath = Path(f"outputs/stage_{stage_n:02d}")
 
@@ -550,13 +694,12 @@ def reselect_best(config, stage_n):
     # outputs
     cat_rel_outfile = rootpath / "relocated.out"
     cat_sum_outfile = rootpath / "relocated.csv"
-
-    select_cat_outfile = rootpath / "select.dat"
+    select_cat_outfile = rootpath / "select.out"
     select_cnv_outfile = rootpath / "select.cnv"
     select_csv_outfile = rootpath / "select.csv"
 
     cat_rel = convert_single_events(
-        single_events_file, cat_rel_outfile, cat_sum_outfile
+        single_events_file, catalog, cat_rel_outfile, cat_sum_outfile
     )
 
     cat_sel = select(
@@ -568,7 +711,11 @@ def reselect_best(config, stage_n):
     )
 
     stations_inpfile = rootpath / "stations_sel.csv"
-    catalog_to_cnv(cat_sel, stations_inpfile, rootpath, select_cnv_outfile)
+    unused_stations_outfile = rootpath / "unused_st_sel.csv"
+    catalog_to_cnv(
+        cat_sel, stations_inpfile, unused_stations_outfile, select_cnv_outfile
+    )
+    print(f"+++ {len(cat_sel)} events selcted after relocation.")
 
 
 def perturb_catalog(
@@ -620,8 +767,9 @@ def prepare_catalog(config, cat_inp=None, stage_n=1, run_n=None):
         root = Path("outputs/stage_01")
 
         # inputs
-        catalog_csv_inpfile = Path("inputs/catalog.csv")
+        catalog_csv_inpfile = Path("inputs/catalog_qc.csv")
         stations_inpfile = root / "stations_sel.csv"
+        unused_stations_outfile = root / "unused_st.csv"
 
         # output
         select_cat_outfile = root / "select.dat"
@@ -640,19 +788,27 @@ def prepare_catalog(config, cat_inp=None, stage_n=1, run_n=None):
         for n_model in range(1, config.SYNTHETIC_MODELS.n_models + 1):
             model_dir = run_dir / f"model_{n_model:02d}"
             catalog_to_cnv(
-                cat_sel, stations_inpfile, model_dir, select_cnv_outfile
+                cat_sel,
+                stations_inpfile,
+                unused_stations_outfile,
+                select_cnv_outfile,
             )
 
     elif stage_n == 2:
         # output
         root_out = Path("outputs/stage_02")
         stations_inpfile = root_out / "stations_sel.csv"
+        unused_stations_outfile = root_out / "unused_st.csv"
         original_cnv_outfile = root_out / "original.cnv"
-        csv_outfile = root_out / "original.csv"
+        original_csv_outfile = root_out / "original.csv"
+
         catalog_to_cnv(
-            cat_inp, stations_inpfile, root_out, original_cnv_outfile
+            cat_inp,
+            stations_inpfile,
+            unused_stations_outfile,
+            original_cnv_outfile,
         )
-        cnv2csv(original_cnv_outfile, csv_outfile)
+        cnv2csv(original_cnv_outfile, original_csv_outfile)
 
     elif stage_n == 3:
 
@@ -688,9 +844,13 @@ def prepare_catalog(config, cat_inp=None, stage_n=1, run_n=None):
         # output
         root_out = Path("outputs/stage_05")
         stations_inpfile = root_out / "stations_sel.csv"
+        unused_stations_outfile = root_out / "unused_st.csv"
         original_cnv_outfile = root_out / "original.cnv"
         csv_outfile = root_out / "original.csv"
         catalog_to_cnv(
-            cat_inp, stations_inpfile, root_out, original_cnv_outfile
+            cat_inp,
+            stations_inpfile,
+            unused_stations_outfile,
+            original_cnv_outfile,
         )
         cnv2csv(original_cnv_outfile, csv_outfile)

@@ -17,10 +17,10 @@ TITLE: "VELEST Inversion Configuration Parameters"
 COORDINATE_SYSTEM:
 
   # * Latitude of local Cartesian origin (decimal degrees)
-  origin_latitude: 38.25
+  origin_latitude:
 
   # * Longitude of local Cartesian origin (decimal degrees)
-  origin_longitude: -46.75
+  origin_longitude:
 
   # * Coordinate system
   # 0 = local Cartesian (short-distance conversion)
@@ -70,7 +70,7 @@ INVERSION:
   single_event: false
 
   # * Calculate resolution matrices
-  resolution_matrix: false
+  compute_resolution: false
 
 ###############################################################################
 # Model options (line 5)
@@ -79,7 +79,7 @@ INVERSION:
 RELOCATION:
 
   # * Maximum epicentral distance (km)
-  maximum_distance: 500.0
+  maximum_distance:
 
   # * Apply topography correction
   topography: false
@@ -88,10 +88,10 @@ RELOCATION:
   minimum_depth: 0.0
 
   # * Velocity adjustment factor
-  velocity_adjustment: 0.2
+  velocity_adjustment: 0.1
 
   # * Depth adjustment factor
-  depth_adjustment: 2.0
+  depth_adjustment: 5.0
 
   # * Allow low-velocity layers
   allow_low_velocity_layers: false
@@ -105,13 +105,13 @@ VELOCITY:
   # * 1 = P only
   # * 2 = independent P and S models
   # * 3 = S derived using VP/VS
-  phase_mode: 1
+  phase_mode: 2
 
   # * S-wave weighting factor
-  s_weight_factor: 1.0
+  s_weight_factor: 0.8
 
   # * VP / VS ratio
-  vp_vs_ratio: 1.75
+  vp_vs_ratio: 1.73
 
   # * Number of velocity models
   number_of_models: 1
@@ -135,7 +135,7 @@ DAMPING:
   velocity: 1.0
 
   # * Station correction damping
-  station_correction: 0.1
+  station_correction: 1.0
 
 ###############################################################################
 # Station corrections (line 8)
@@ -213,7 +213,7 @@ ITERATION:
   minimum_rms_change: 0.001
 
   # * Maximum number of iterations
-  maximum_iterations: 8
+  maximum_iterations: 5
 
   # * How often velocity/station corrections are inverted
   invert_ratio_every: 2

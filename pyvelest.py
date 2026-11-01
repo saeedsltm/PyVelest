@@ -1,25 +1,26 @@
 from pathlib import Path
-from src.io.config import read_config
-from src.io.workspace import prepare_workspace
-from src.io.station import prepare_station, finalized_inverted_stations
-from src.io.model import (
-    prepare_model,
-    finalized_inverted_models,
+
+from src.core.final import (
+    prepare_final_catalog,
+    prepare_final_model,
+    prepare_final_stations,
 )
-from src.io.catalog import summarize_catalog, prepare_catalog, reselect_best
-from src.io.cmn import prepare_cmn
 from src.core.velest import run_velest
 from src.core.visualize import (
+    plot_dislocations,
     plot_events,
     plot_models,
     plot_statistics,
-    plot_dislocations,
 )
-from src.core.final import (
-    prepare_final_model,
-    prepare_final_catalog,
-    prepare_final_stations,
+from src.io.catalog import prepare_catalog, reselect_best, summarize_catalog
+from src.io.cmn import prepare_cmn
+from src.io.config import read_config
+from src.io.model import (
+    finalized_inverted_models,
+    prepare_model,
 )
+from src.io.station import finalized_inverted_stations, prepare_station
+from src.io.workspace import prepare_workspace
 
 
 class Main:
@@ -43,7 +44,7 @@ class Main:
             finalized_inverted_stations(self.config, stage_n=1, run_n=n)
             plot_models(self.config, stage_n=1, run_n=n)
             plot_statistics(self.config, stage_n=1, run_n=n)
-        plot_events(self.config)
+        plot_events(self.config, stage_n=1)
 
     def stage_02(self):
         print("+++ Executing stage_02 ...")
@@ -52,7 +53,7 @@ class Main:
         prepare_catalog(self.config, self.catalog, stage_n=2)
         prepare_cmn(self.config, stage_n=2)
         run_velest(self.config, stage_n=2)
-        reselect_best(self.config, stage_n=2)
+        reselect_best(self.config, self.catalog, stage_n=2)
 
     def stage_03(self):
         n_runs = self.config.STAGE_03.n_runs
@@ -67,6 +68,7 @@ class Main:
             finalized_inverted_stations(self.config, stage_n=3, run_n=n)
             plot_models(self.config, stage_n=3, run_n=n)
             plot_statistics(self.config, stage_n=3, run_n=n)
+        plot_events(self.config, stage_n=3)
 
     def stage_04(self):
         n_runs = self.config.STAGE_04.n_runs
@@ -80,15 +82,17 @@ class Main:
             plot_dislocations(self.config, stage_n=4, run_n=n)
 
     def stage_05(self):
+        print("+++ Executing stage_05 ...")
         prepare_station(self.config, stage_n=5)
         prepare_model(self.config, stage_n=5)
         prepare_catalog(self.config, self.catalog, stage_n=5)
         prepare_cmn(self.config, stage_n=5)
-        run_velest(self.config, stage_n=5)   
-        reselect_best(self.config, stage_n=5)
+        run_velest(self.config, stage_n=5)
+        reselect_best(self.config, self.catalog, stage_n=5)
         prepare_final_model(self.config)
         prepare_final_catalog(self.config)
         prepare_final_stations(self.config)
+        plot_events(self.config, stage_n=5)
 
 
 if __name__ == "__main__":

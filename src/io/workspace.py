@@ -1,10 +1,19 @@
 from pathlib import Path
+from shutil import rmtree
 
 
 def prepare_workspace(config):
 
     outputs = Path("outputs")
+    figures = Path("figures")
+
+    if config.GLOBAL_SETTINGS.clean_workspace:
+        for folder in [outputs, figures]:
+            if folder.exists():
+                rmtree(folder)
+
     outputs.mkdir(parents=True, exist_ok=True)
+    figures.mkdir(parents=True, exist_ok=True)
 
     for directory in [
         "stage_01",
@@ -14,7 +23,6 @@ def prepare_workspace(config):
         "stage_05",
         "stage_fn",
     ]:
-
         target = Path("outputs") / directory
         target.mkdir(parents=True, exist_ok=True)
 
@@ -32,13 +40,3 @@ def prepare_workspace(config):
             for n_run in range(1, config.STAGE_04.n_runs + 1):
                 run_dir = target / f"run_{n_run:02d}"
                 run_dir.mkdir(parents=True, exist_ok=True)
-
-                    
-    figures = Path("figures")
-    figures.mkdir(parents=True, exist_ok=True)
-
-    if config.GLOBAL_SETTINGS.clean_workspace:
-        for folder in [outputs, figures]:
-            for item in folder.rglob("*"):
-                if item.is_file() and item.exists():
-                    item.unlink()

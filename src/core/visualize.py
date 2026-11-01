@@ -1,10 +1,13 @@
-from ultraplot import Figure
-from matplotlib import rcParams
 from pathlib import Path
-from src.io.model import read_vmodel
-from numpy import array, asarray, arange, linspace
-from pandas import read_csv, concat
+
+from matplotlib import rcParams
+from numpy import append, arange, array, asarray, linspace
 from obspy.geodetics.base import degrees2kilometers as d2k
+from pandas import concat, read_csv
+from scipy.stats import median_abs_deviation
+from ultraplot import Figure
+
+from src.io.model import read_vmodel
 
 rcParams.update(
     {
@@ -15,24 +18,44 @@ rcParams.update(
 )
 
 
-def plot_events(config):
+def plot_events(config, stage_n=3):
 
-    fig_outfile = Path("figures") / "events.png"
+    catalog_ini_file = Path("inputs") / "catalog_qc.csv"
 
-    catalog_ini_file = Path("inputs") / "catalog.csv"
-    catalog_sel_file = Path("outputs/stage_01") / "select.csv"
-    stations_sel_file = Path("outputs/stage_01") / "stations_sel.csv"
+    if stage_n == 1:
+
+        catalog_sel_file = Path("outputs/stage_01") / "select.csv"
+        stations_sel_file = Path("outputs/stage_01") / "stations_sel.csv"
+        fig_outfile = Path("figures") / f"events_st{stage_n:02d}.png"
+
+    elif stage_n == 3:
+
+        catalog_sel_file = Path("outputs/stage_02") / "select.csv"
+        stations_sel_file = Path("outputs/stage_02") / "stations_sel.csv"
+        fig_outfile = Path("figures") / f"events_st{stage_n:02d}.png"   
+
+    elif stage_n == 5:
+
+        catalog_sel_file = Path("outputs/stage_fn") / "relocated.csv"
+        stations_sel_file = Path("outputs/stage_fn") / "stations.csv"
+        fig_outfile = Path("figures") / f"events_st{stage_n:02d}.png"          
 
     cat_ini = read_csv(catalog_ini_file)
     cat_sel = read_csv(catalog_sel_file)
     stations_sel = read_csv(stations_sel_file)
+    
+    requisites = ["ort", "lat", "lon", "dep"]
 
-    cat_ini.dropna(subset=["ort"], inplace=True)
-    cat_sel.dropna(subset=["ort"], inplace=True)
+    cat_ini.dropna(subset=requisites, inplace=True)
+    cat_sel.dropna(subset=requisites, inplace=True)
 
+    min_lat = config.FIGURE_SETTINGS.min_sei_lat
+    max_lat = config.FIGURE_SETTINGS.max_sei_lat
+    min_lon = config.FIGURE_SETTINGS.min_sei_lon
+    max_lon = config.FIGURE_SETTINGS.max_sei_lon
     min_depth = config.FIGURE_SETTINGS.min_sei_depth
     max_depth = config.FIGURE_SETTINGS.max_sei_depth
-
+    
     axes_shape = array(
         [
             [1, 1],
@@ -97,7 +120,7 @@ def plot_events(config):
         label="Initial",
         vmin=min_depth,
         vmax=max_depth,
-        cmap="Spectral_r"
+        cmap="Spectral_r",
     )
     ax.scatter(
         stations_sel.lon.values,
@@ -125,7 +148,7 @@ def plot_events(config):
         label="Initial",
         vmin=min_depth,
         vmax=max_depth,
-        cmap="Spectral_r"
+        cmap="Spectral_r",
     )
     ax.scatter(
         stations_sel.lon.values,
@@ -145,11 +168,11 @@ def plot_events(config):
     # Common geographic limits
     # ---------------------------------------------------------
 
-    xmin = min(cat_ini.lon.min(), cat_sel.lon.min())
-    xmax = max(cat_ini.lon.max(), cat_sel.lon.max())
+    xmin = min_lon
+    xmax = max_lon
 
-    ymin = min(cat_ini.lat.min(), cat_sel.lat.min())
-    ymax = max(cat_ini.lat.max(), cat_sel.lat.max())
+    ymin = min_lat
+    ymax = max_lat
 
     for ax in axes:
         ax.set_xlim(xmin, xmax)
@@ -199,40 +222,47 @@ def plot_models(config, stage_n, run_n):
     smodel_file = run_dir / "summary" / "simplified.csv"
 
     imodels = [read_vmodel(m) for m in imodel_files]
+    
     omodels = []
     for omodel_file in omodels_files:
         omodel = read_csv(omodel_file)
-        state_type = (
-            "final_state"
-            if "final_state" in omodel.state_type.values
-            else "iteration"
-        )
-        omodel = omodel[
-            (omodel.model == 1)
-            & (omodel.iteration == omodel.iteration.max())
-            & (omodel.state_type == state_type)
-        ]
-        omodels.append(omodel[["velocity", "depth"]])
+        omodel = omodel[omodel.model == 1] # extract only vp model
+        valid = omodel[omodel["state_type"].isin(["iteration", "final_state"])]
+        max_iter = valid["iteration"].max()
+        if "final_state" in valid.loc[
+            valid["iteration"] == max_iter, "state_type"
+        ].values:
+            selected_state = "final_state"
+        else:
+            selected_state = "iteration"
+        
+        omodel = valid.loc[
+            (valid["iteration"] == max_iter) &
+            (valid["state_type"] == selected_state)
+        ]          
+        omodels.append(omodel)
 
     amodel = read_csv(amodel_file)
-    amodel = amodel[
-        (amodel.model == 1) & (amodel.iteration == amodel.iteration.max())
-    ]
+    amodel = amodel[amodel.model == 1]
     smodel = read_csv(smodel_file)
-    smodel = smodel[
-        (smodel.model == 1) & (smodel.iteration == smodel.iteration.max())
-    ]
+    smodel = smodel[smodel.model == 1]
+    
+    depth_min = config.FIGURE_SETTINGS.min_vel_depth
+    depth_max = config.FIGURE_SETTINGS.max_vel_depth
+    
+    velp_min = config.FIGURE_SETTINGS.min_vel_vp
+    velp_max = config.FIGURE_SETTINGS.max_vel_vp
 
     figsize = (4.5 / 2.54, 6.0 / 2.54)
     dpi = 300
     show_initial = True
     xlim = (
-        config.FIGURE_SETTINGS.min_vel_vp,
-        config.FIGURE_SETTINGS.max_vel_vp,
+        velp_min,
+        velp_max,
     )
     ylim = (
-        config.FIGURE_SETTINGS.max_vel_depth,
-        config.FIGURE_SETTINGS.min_vel_depth,
+        depth_max,
+        depth_min,
     )
 
     # ---------------------------------------------------------
@@ -259,11 +289,13 @@ def plot_models(config, stage_n, run_n):
             [layer.vel for layer in initial_layers],
             dtype=float,
         )
+        velocity = append(velocity, velocity[-1])
 
         depth = asarray(
             [layer.depth for layer in initial_layers],
             dtype=float,
         )
+        depth = append(depth, depth_max*2)
 
         ax.plot(
             velocity,
@@ -287,11 +319,13 @@ def plot_models(config, stage_n, run_n):
             [layer.vel for layer in layers],
             dtype=float,
         )
+        velocity = append(velocity, velocity[-1])
 
         depth = asarray(
             [layer.depth for layer in layers],
             dtype=float,
         )
+        depth = append(depth, depth_max*2)
 
         # Stepwise layered velocity model
         ax.plot(
@@ -311,7 +345,9 @@ def plot_models(config, stage_n, run_n):
     for i, model in enumerate(omodels):
 
         velocity = model.velocity.values
+        velocity = append(velocity, velocity[-1])
         depth = model.depth.values
+        depth = append(depth, depth_max*2)
 
         # Stepwise layered velocity model
         ax.plot(
@@ -330,7 +366,9 @@ def plot_models(config, stage_n, run_n):
     # ---------------------------------------------------------
 
     velocity = amodel.velocity.values
+    velocity = append(velocity, velocity[-1])
     depth = amodel.depth.values
+    depth = append(depth, depth_max*2)
 
     # Stepwise layered velocity model
     ax.plot(
@@ -348,7 +386,9 @@ def plot_models(config, stage_n, run_n):
     # ---------------------------------------------------------
 
     velocity = smodel.velocity.values
+    velocity = append(velocity, velocity[-1])
     depth = smodel.depth.values
+    depth = append(depth, depth_max*2)
 
     # Stepwise layered velocity model
     ax.plot(
@@ -454,7 +494,7 @@ def plot_statistics(config, stage_n, run_n):
         attempts.groupby("iteration")["data_variance"]
         .agg(
             mean="mean",
-            std="std",
+            robust_std=lambda x: median_abs_deviation(x, scale="normal", nan_policy="omit"),
             q05=lambda x: x.quantile(0.05),
             q10=lambda x: x.quantile(0.10),
             q25=lambda x: x.quantile(0.25),
@@ -469,7 +509,7 @@ def plot_statistics(config, stage_n, run_n):
         attempts.groupby("iteration")["rms_residual"]
         .agg(
             mean="mean",
-            std="std",
+            robust_std=lambda x: median_abs_deviation(x, scale="normal", nan_policy="omit"),
             q05=lambda x: x.quantile(0.05),
             q10=lambda x: x.quantile(0.10),
             q25=lambda x: x.quantile(0.25),
@@ -534,7 +574,7 @@ def plot_statistics(config, stage_n, run_n):
     # Mean + std
     ax_left.plot(
         x,
-        datavar["mean"] + datavar["std"],
+        datavar["mean"] + datavar["robust_std"],
         linestyle="--",
         linewidth=0.5,
         label="Mean ± std",
@@ -544,7 +584,7 @@ def plot_statistics(config, stage_n, run_n):
     # Mean - std
     ax_left.plot(
         x,
-        datavar["mean"] - datavar["std"],
+        datavar["mean"] - datavar["robust_std"],
         linestyle="--",
         linewidth=0.5,
         color="blue",
@@ -589,7 +629,7 @@ def plot_statistics(config, stage_n, run_n):
     # Mean + std
     ax_right.plot(
         x,
-        rms["mean"] + rms["std"],
+        rms["mean"] + rms["robust_std"],
         linestyle="--",
         linewidth=0.5,
         label="Mean ± std",
@@ -599,7 +639,7 @@ def plot_statistics(config, stage_n, run_n):
     # Mean - std
     ax_right.plot(
         x,
-        rms["mean"] - rms["std"],
+        rms["mean"] - rms["robust_std"],
         linestyle="--",
         linewidth=0.5,
         color="red",
@@ -830,7 +870,7 @@ def plot_dislocations(config, stage_n, run_n):
             else dis_prt[component].dropna()
         ).values
         mean_prt = data.mean()
-        std_prt = data.std()
+        std_prt = median_abs_deviation(data, scale="normal", nan_policy="omit")
         ax.hist(
             data,
             linspace(-delta[j], delta[j], 11),
@@ -848,7 +888,7 @@ def plot_dislocations(config, stage_n, run_n):
             else dis_fin[component].dropna()
         ).values
         mean_fin = data.mean()
-        std_fin = data.std()
+        std_fin = median_abs_deviation(data, scale="normal", nan_policy="omit")
         ax.hist(
             data,
             linspace(-delta[j], delta[j], 11),

@@ -14,6 +14,7 @@ class INPUTS_(BaseModel):
     catalog: str = Field(default=Path("inputs/select.out"))
     stations: str = Field(default=Path("inputs/stations.csv"))
     vmodel: str = Field(default=Path("inputs/vmodel.dat"))
+    qc_check: bool = True
 
 
 class STUDY_AREA_(BaseModel):
@@ -23,8 +24,11 @@ class STUDY_AREA_(BaseModel):
     max_lat: float = Field(ge=-90.0, le=90.0)
     min_lon: float = Field(ge=-180.0, le=180.0)
     max_lon: float = Field(ge=-180.0, le=180.0)
+    min_dep: float = Field(ge=0.0, le=999.9)
+    max_dep: float = Field(ge=0.0, le=999.9)
     lat_hemisphere: str = "N"
     lon_hemisphere: str = "E"
+    stations_within: float = Field(ge=0.0)
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "STUDY_AREA_":
@@ -73,9 +77,11 @@ class SYNTHETIC_MODELS_(BaseModel):
     depth_std: float = Field(default=2.0, ge=0.0)
     seed: int = Field(default=1, ge=0.0)
     layer_count: int = Field(default=12, ge=2)
-    merging_threshold_km_s: float = Field(default=0.2, ge=0.0)
+    velocity_threshold: float = Field(default=0.2, ge=0.0)
+    depth_threshold: float = Field(default=3.0, ge=0.0)
     first_layer_dmp: int = Field(default=50, ge=0)
     last_layer_dmp: int = Field(default=10, ge=0)
+
 
 class STAGE_01_(BaseModel):
     """Settings for stage_01"""
@@ -165,7 +171,7 @@ class VMODEL(BaseModel):
     model_name: Optional[str] = Field(default="VELEST MODEL")
     n_layers: int = Field(ge=2)
     layers_vp: list[LAYER] = Field(default_factory=list)
-    layers_vs: Optional[list[LAYER]] = None
+    layers_vs: Optional[list[LAYER]] = []
 
     def generate_random_models(
         self,
@@ -608,8 +614,12 @@ class STATIONS(BaseModel):
 
 
 class COORDINATE_SYSTEM_(BaseModel):
-    origin_latitude: float = Field(ge=-90.0, le=90.0)  # olat
-    origin_longitude: float = Field(ge=-180.0, le=180.0)  # olon
+    origin_latitude: Optional[float] = Field(
+        default=None, ge=-90.0, le=90.0
+    )  # olat
+    origin_longitude: Optional[float] = Field(
+        default=None, ge=-180.0, le=180.0
+    )  # olon
     system: int = Field(ge=0, le=2)  # icoordsystem
     elevation_shift: float = Field(ge=0.0)  # zshift
     trial_mode: int = Field(ge=0)  # itrial
@@ -644,7 +654,9 @@ class INVERSION_(BaseModel):
 
 
 class RELOCATION_(BaseModel):
-    maximum_distance: float = Field(ge=0, le=1000)  # dmax
+    maximum_distance: Optional[float] = Field(
+        default=500, ge=0, le=1000
+    )  # dmax
     use_topography: bool = False  # itopo
     minimum_depth: float = Field(ge=-5.0, le=50.0)  # zmininput
     velocity_adjustment: float = Field(ge=0.0, le=2.0)  # veladj
@@ -670,11 +682,11 @@ class VELOCITY_(BaseModel):
 
 
 class DAMPING_(BaseModel):
-    origin_time: float = Field(ge=0.01, le=100)  # othet
-    hypocenter_xy: float = Field(ge=0.01, le=100)  # xythet
-    hypocenter_depth: float = Field(ge=0.01, le=100)  # zthet
-    velocity: float = Field(ge=0.01, le=100)  # vthet
-    station_correction: float = Field(ge=0.01, le=100)  # stathet
+    origin_time: float = Field(ge=0.01, le=1000)  # othet
+    hypocenter_xy: float = Field(ge=0.01, le=1000)  # xythet
+    hypocenter_depth: float = Field(ge=0.01, le=1000)  # zthet
+    velocity: float = Field(ge=0.01, le=1000)  # vthet
+    station_correction: float = Field(ge=0.01, le=1000)  # stathet
 
 
 # =============================================================================

@@ -1,26 +1,31 @@
 from __future__ import annotations
 
-
-from pandas import read_csv, DataFrame, concat, to_numeric, notna
 from pathlib import Path
-from src.model.Models import USER_CONFIG
-from src.model.Models import STATION, STATIONS
-
-from numpy import nan, sqrt, mean, arange
 from shutil import copy
 
+from numpy import arange, mean, nan, sqrt
+from obspy.geodetics.base import gps2dist_azimuth as gps
+from pandas import DataFrame, Series, concat, notna, read_csv, to_numeric
 
-def read_station(config: USER_CONFIG, infile: Path | str):
+from src.model.Models import STATION, STATIONS, USER_CONFIG
+
+
+def filter_station(config: USER_CONFIG, infile: Path | str):
+
     min_lat = config.STUDY_AREA.min_lat
     max_lat = config.STUDY_AREA.max_lat
     min_lon = config.STUDY_AREA.min_lon
     max_lon = config.STUDY_AREA.max_lon
+    lat_0 = mean([min_lat, max_lat])
+    lon_0 = mean([min_lon, max_lon])
+    radius = config.STUDY_AREA.stations_within
 
     station_df = read_csv(infile)
-
-    mask = station_df.lat.between(min_lat, max_lat) & station_df.lon.between(
-        min_lon, max_lon
+    station_df[["dist"]] = station_df.apply(
+        lambda x: Series(gps(lat_0, lon_0, x.lat, x.lon)[0] * 1e-3), axis=1
     )
+
+    mask = station_df.dist.between(0, radius)
 
     filtered_df = station_df[mask]
 
@@ -84,7 +89,7 @@ def calculate_average_corr(stations_df, outfile):
             code = row.code
             lat = float(row["lat"])
             lon = float(row["lon"])
-            elv = int(round(float(row["elv"])))
+            elv = round(float(row["elv"]))
 
             # VELEST expects positive coordinates + hemisphere character.
             lat_abs = abs(lat)
@@ -284,12 +289,12 @@ def calculate_reference_station_scores(
         # --------------------------------------------------------
 
         P = station.loc[
-            station["pha"] == "PG",
+            station["pha"] == "P",
             "res",
         ].dropna()
 
         S = station.loc[
-            station["pha"] == "SG",
+            station["pha"] == "S",
             "res",
         ].dropna()
 
@@ -450,13 +455,14 @@ def calculate_reference_station_scores(
 
     return stats
 
+
 def finalized_inverted_stations(config, stage_n, run_n):
 
     if stage_n == 1:
         root = Path("outputs/stage_01")
     elif stage_n == 3:
-        root = Path("outputs/stage_03")        
-    
+        root = Path("outputs/stage_03")
+
     run_dir = root / f"run_{run_n:02d}"
     osta_files = sorted(run_dir.rglob("velout.sta"))
 
@@ -474,15 +480,17 @@ def finalized_inverted_stations(config, stage_n, run_n):
 
 def wrire_station(
     config: USER_CONFIG,
+    cat_inpfile: Path | str,
     infile: Path | str,
     outfile: Path | str,
     station_out_csv: Path | str,
 ):
-    cat_inpfile = Path("inputs/catalog.csv")
-    stations_sel = read_station(config, infile)
+    stations_filtered = filter_station(config, infile)
     select_cat_df = read_csv(cat_inpfile)
     sorted_station_df = calculate_reference_station_scores(select_cat_df)
-    stations_df = sorted_station_df.merge(stations_sel, on="code", how="inner")
+    stations_sel_df = sorted_station_df.merge(
+        stations_filtered, on="code", how="inner"
+    )
     p_delay = 0
     s_delay = 0
     fmt = "(a4,f7.4,a1,1x,f8.4,a1,1x," "i4,1x,i1,1x,i3,1x,f5.2,2x,f5.2,3x,i1)"
@@ -490,14 +498,15 @@ def wrire_station(
     outfile = Path(outfile)
     outfile.parent.mkdir(parents=True, exist_ok=True)
 
-    stations_sel.to_csv(station_out_csv, index=False)
+    columns = ["code", "lat", "lon", "elv", "dist", "nObs", "score"]
+    stations_sel_df.to_csv(station_out_csv, index=False, columns=columns, float_format="%.3f")
 
     with outfile.open("w") as f:
 
         # First line is the FORTRAN format string.
         f.write(fmt + "\n")
 
-        for _, row in stations_df.iterrows():
+        for _, row in stations_sel_df.iterrows():
 
             station = str(row["code"]).upper()
 
@@ -509,7 +518,7 @@ def wrire_station(
 
             lat = float(row["lat"])
             lon = float(row["lon"])
-            elv = int(round(float(row["elv"])))
+            elv = round(float(row["elv"]))
 
             # VELEST expects positive coordinates + hemisphere character.
             lat_abs = abs(lat)
@@ -558,22 +567,29 @@ def prepare_station(config, stage_n, run_n=None):
 
         # inputs
         station_input = Path("inputs") / "stations.csv"
+        catalog_input = Path("inputs") / "catalog_qc.csv"
 
         # outputs
         root_dir = Path("outputs/stage_01")
         station_csv_outfile = root_dir / "stations_sel.csv"
+        station_velest_outfile = root_dir / "stations.sta"
 
         # Read / Implement / Write
-        station_out = root_dir / "stations.sta"
-        wrire_station(config, station_input, station_out, station_csv_outfile)
+        wrire_station(
+            config,
+            catalog_input,
+            station_input,
+            station_velest_outfile,
+            station_csv_outfile,
+        )
 
     elif stage_n == 2:
 
         # inputs
-        run_n = config.STAGE_01.n_runs
+        pre_run_n = config.STAGE_01.n_runs
         station_input = (
             Path("outputs/stage_01")
-            / f"run_{run_n:02d}"
+            / f"run_{pre_run_n:02d}"
             / "summary"
             / "stations.sta"
         )
@@ -602,11 +618,14 @@ def prepare_station(config, stage_n, run_n=None):
             copy(station_input, model_dir)
 
     if stage_n == 4:
-        
+
         stg_03_run_n = config.STAGE_03.n_runs
 
         # inputs
-        station_input = Path(f"outputs/stage_03/run_{stg_03_run_n:02d}/summary") / "stations.sta"
+        station_input = (
+            Path(f"outputs/stage_03/run_{stg_03_run_n:02d}/summary")
+            / "stations.sta"
+        )
 
         # outputs
         root_dir = Path("outputs/stage_04")

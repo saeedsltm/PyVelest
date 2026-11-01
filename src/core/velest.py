@@ -1,9 +1,11 @@
 from pathlib import Path
-from subprocess import run
 from shutil import copy
-from src.io.velest import read_velest_inversion
-from src.io.catalog import cnv2csv
+from subprocess import run
+
 from tqdm import tqdm
+
+from src.io.catalog import cnv2csv
+from src.io.velest import read_velest_inversion
 
 
 def run_velest(config, stage_n, run_n=None):
@@ -30,7 +32,7 @@ def run_velest(config, stage_n, run_n=None):
             velest_exec = Path("src/exc") / "velest"
 
             copy(cmn_inpfile, here)
-            result = run([velest_exec], capture_output=True, text=True)
+            result = run([velest_exec], check=False, capture_output=True, text=True)
 
             if result.stderr == "":
 
@@ -62,7 +64,7 @@ def run_velest(config, stage_n, run_n=None):
         velest_exec = Path("src/exc") / "velest"
 
         copy(cmn_inpfile, here)
-        result = run([velest_exec], capture_output=True, text=True)
+        result = run([velest_exec], check=False, capture_output=True, text=True)
 
     if stage_n == 3:
 
@@ -84,7 +86,7 @@ def run_velest(config, stage_n, run_n=None):
             velest_exec = Path("src/exc") / "velest"
 
             copy(cmn_inpfile, here)
-            result = run([velest_exec], capture_output=True, text=True)
+            result = run([velest_exec], check=False, capture_output=True, text=True)
 
             if result.stderr == "":
 
@@ -105,7 +107,6 @@ def run_velest(config, stage_n, run_n=None):
                 results["velocity_summary"].to_csv(vlsu_outfile, index=False)
                 results["velocity_states"].to_csv(vlst_outfile, index=False)
 
-
     if stage_n == 4:
 
         root = Path("outputs/stage_04")
@@ -121,7 +122,7 @@ def run_velest(config, stage_n, run_n=None):
         velest_exec = Path("src/exc") / "velest"
 
         copy(cmn_inpfile, here)
-        result = run([velest_exec], capture_output=True, text=True)
+        result = run([velest_exec], check=False, capture_output=True, text=True)
 
         if result.stderr == "":
 
@@ -141,7 +142,7 @@ def run_velest(config, stage_n, run_n=None):
             results["velocity_changes"].to_csv(vec_outfile, index=False)
             results["velocity_summary"].to_csv(vlsu_outfile, index=False)
             results["velocity_states"].to_csv(vlst_outfile, index=False)
-            
+
             cnv2csv(rel_cnv_outfile, rel_csv_outfile)
 
     if stage_n == 5:
@@ -155,4 +156,14 @@ def run_velest(config, stage_n, run_n=None):
         velest_exec = Path("src/exc") / "velest"
 
         copy(cmn_inpfile, here)
-        result = run([velest_exec], capture_output=True, text=True)            
+        result = run([velest_exec], check=False, capture_output=True, text=True)
+
+    # remove temporary files
+    
+    for file in ["velest.cmn", "fort.16"]:
+        
+        filepath = Path(file)
+        
+        if filepath.exists():
+            
+            filepath.unlink()

@@ -1,7 +1,10 @@
-from src.model.Models import VELEST_CONFIG
 from pathlib import Path
-from pandas import read_csv
+
 import yaml
+from numpy import mean
+from pandas import read_csv
+
+from src.model.Models import VELEST_CONFIG
 
 
 def _bool(x: bool) -> int:
@@ -235,8 +238,13 @@ def write_cmn(config: VELEST_CONFIG, outfile: Path):
 
 def prepare_cmn(config, stage_n, run_n=None):
 
+    origin_lon = mean([config.STUDY_AREA.min_lon, config.STUDY_AREA.max_lon])
+    origin_lat = mean([config.STUDY_AREA.min_lat, config.STUDY_AREA.max_lat])
+    if config.STUDY_AREA.lon_hemisphere == "E":
+        origin_lon *= -1
+
     if stage_n == 1:
-        
+
         root = Path("outputs/stage_01")
 
         # inputs
@@ -254,7 +262,12 @@ def prepare_cmn(config, stage_n, run_n=None):
             with open(cmn_input) as f:
                 data = yaml.safe_load(f)
             VelestConfig = VELEST_CONFIG.model_validate(data)
+            VelestConfig.COORDINATE_SYSTEM.origin_latitude = origin_lat
+            VelestConfig.COORDINATE_SYSTEM.origin_longitude = origin_lon
             VelestConfig.DATASET.number_of_earthquakes = len(events_df)
+            VelestConfig.RELOCATION.maximum_distance = (
+                config.STUDY_AREA.stations_within
+            )
             VelestConfig.INPUT_FILE.velocity_model = model_dir / "model.mod"
             VelestConfig.INPUT_FILE.stations = root / "stations.sta"
             VelestConfig.INPUT_FILE.earthquakes = root / "select.cnv"
@@ -267,9 +280,9 @@ def prepare_cmn(config, stage_n, run_n=None):
             write_cmn(VelestConfig, cmnout)
 
     if stage_n == 2:
-        
+
         rootout = Path("outputs/stage_02")
-        
+
         # inputs
         events_input = rootout / "original.csv"
         cmn_input = Path("configs") / "stage_02" / "velest.yaml"
@@ -280,23 +293,30 @@ def prepare_cmn(config, stage_n, run_n=None):
         with open(cmn_input) as f:
             data = yaml.safe_load(f)
         VelestConfig = VELEST_CONFIG.model_validate(data)
+        VelestConfig.COORDINATE_SYSTEM.origin_latitude = origin_lat
+        VelestConfig.COORDINATE_SYSTEM.origin_longitude = origin_lon
         VelestConfig.DATASET.number_of_earthquakes = len(events_df)
+        VelestConfig.RELOCATION.maximum_distance = (
+            config.STUDY_AREA.stations_within
+        )
         VelestConfig.INPUT_FILE.velocity_model = rootout / "model.mod"
         VelestConfig.INPUT_FILE.stations = rootout / "stations.sta"
         VelestConfig.INPUT_FILE.earthquakes = rootout / "original.cnv"
         VelestConfig.OUTPUT_FILE.main_output = rootout / "velout.inv"
-        VelestConfig.OUTPUT_FILE.single_event_locations = rootout / "single_events.out"
+        VelestConfig.OUTPUT_FILE.single_event_locations = (
+            rootout / "single_events.out"
+        )
         VelestConfig.OUTPUT_FILE.cnv_output = rootout / "velout.cnv"
         VelestConfig.OUTPUT_FILE.station_output = rootout / "velout.sta"
         VelestConfig.OUTPUT_FILE.summary_output = rootout / "velout.sum"
         write_cmn(VelestConfig, cmnout)
 
     if stage_n == 3:
-        
+
         root = Path("outputs/stage_03")
 
         # inputs
-        
+
         cmn_input = Path("configs") / "stage_03" / "velest.yaml"
 
         # outputs
@@ -306,12 +326,17 @@ def prepare_cmn(config, stage_n, run_n=None):
         for n_model in range(1, config.STAGE_03.n_models + 1):
             model_dir = run_dir / f"model_{n_model:02d}"
             cmnout = model_dir / "velest.cmn"
-            events_input =  Path("outputs/stage_02") / "select.csv"
+            events_input = Path("outputs/stage_02") / "select.csv"
             events_df = read_csv(events_input)
             with open(cmn_input) as f:
                 data = yaml.safe_load(f)
             VelestConfig = VELEST_CONFIG.model_validate(data)
+            VelestConfig.COORDINATE_SYSTEM.origin_latitude = origin_lat
+            VelestConfig.COORDINATE_SYSTEM.origin_longitude = origin_lon
             VelestConfig.DATASET.number_of_earthquakes = len(events_df)
+            VelestConfig.RELOCATION.maximum_distance = (
+                config.STUDY_AREA.stations_within
+            )
             VelestConfig.INPUT_FILE.velocity_model = model_dir / "model.mod"
             VelestConfig.INPUT_FILE.stations = model_dir / "stations.sta"
             VelestConfig.INPUT_FILE.earthquakes = model_dir / "select.cnv"
@@ -322,13 +347,13 @@ def prepare_cmn(config, stage_n, run_n=None):
             VelestConfig.OUTPUT_FILE.ray_output = model_dir / "velout.ray"
             VelestConfig.OUTPUT_FILE.residual_output = model_dir / "velout.res"
             write_cmn(VelestConfig, cmnout)
-            
+
     if stage_n == 4:
-        
+
         root = Path("outputs/stage_04")
 
         # inputs
-        
+
         cmn_input = Path("configs") / "stage_04" / "velest.yaml"
 
         # outputs
@@ -336,12 +361,17 @@ def prepare_cmn(config, stage_n, run_n=None):
         run_dir = root / f"run_{run_n:02d}"
 
         cmnout = run_dir / "velest.cmn"
-        events_input =  run_dir / "perturb.csv"
+        events_input = run_dir / "perturb.csv"
         events_df = read_csv(events_input)
         with open(cmn_input) as f:
             data = yaml.safe_load(f)
         VelestConfig = VELEST_CONFIG.model_validate(data)
+        VelestConfig.COORDINATE_SYSTEM.origin_latitude = origin_lat
+        VelestConfig.COORDINATE_SYSTEM.origin_longitude = origin_lon
         VelestConfig.DATASET.number_of_earthquakes = len(events_df)
+        VelestConfig.RELOCATION.maximum_distance = (
+            config.STUDY_AREA.stations_within
+        )
         VelestConfig.INPUT_FILE.velocity_model = run_dir / "model.mod"
         VelestConfig.INPUT_FILE.stations = run_dir / "stations.sta"
         VelestConfig.INPUT_FILE.earthquakes = run_dir / "perturb.cnv"
@@ -351,12 +381,12 @@ def prepare_cmn(config, stage_n, run_n=None):
         VelestConfig.OUTPUT_FILE.summary_output = run_dir / "velout.smp"
         VelestConfig.OUTPUT_FILE.ray_output = run_dir / "velout.ray"
         VelestConfig.OUTPUT_FILE.residual_output = run_dir / "velout.res"
-        write_cmn(VelestConfig, cmnout)            
-        
+        write_cmn(VelestConfig, cmnout)
+
     if stage_n == 5:
 
         rootout = Path("outputs/stage_05")
-        
+
         # inputs
         events_input = rootout / "original.csv"
         cmn_input = Path("configs") / "stage_05" / "velest.yaml"
@@ -367,12 +397,19 @@ def prepare_cmn(config, stage_n, run_n=None):
         with open(cmn_input) as f:
             data = yaml.safe_load(f)
         VelestConfig = VELEST_CONFIG.model_validate(data)
+        VelestConfig.COORDINATE_SYSTEM.origin_latitude = origin_lat
+        VelestConfig.COORDINATE_SYSTEM.origin_longitude = origin_lon
         VelestConfig.DATASET.number_of_earthquakes = len(events_df)
+        VelestConfig.RELOCATION.maximum_distance = (
+            config.STUDY_AREA.stations_within
+        )
         VelestConfig.INPUT_FILE.velocity_model = rootout / "model.mod"
         VelestConfig.INPUT_FILE.stations = rootout / "stations.sta"
         VelestConfig.INPUT_FILE.earthquakes = rootout / "original.cnv"
         VelestConfig.OUTPUT_FILE.main_output = rootout / "velout.inv"
-        VelestConfig.OUTPUT_FILE.single_event_locations = rootout / "single_events.out"
+        VelestConfig.OUTPUT_FILE.single_event_locations = (
+            rootout / "single_events.out"
+        )
         VelestConfig.OUTPUT_FILE.cnv_output = rootout / "velout.cnv"
         VelestConfig.OUTPUT_FILE.station_output = rootout / "velout.sta"
         VelestConfig.OUTPUT_FILE.summary_output = rootout / "velout.sum"
