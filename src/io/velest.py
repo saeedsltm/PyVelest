@@ -885,6 +885,27 @@ def read_velest_inversion(filename):
         velocity_summary
     )
 
+    if not velocity_summary_df.empty:
+    
+        velocity_states_df = velocity_states_df.merge(
+            velocity_summary_df[
+                [
+                    "iteration",
+                    "backup",
+                    "model",
+                    "rms_change",
+                ]
+            ],
+            on=[
+                "iteration",
+                "backup",
+                "model",
+            ],
+            how="left",
+        )
+    else:
+        velocity_states_df["rms_change"] = nan
+    
     # =========================================================
     # 7. HYPOCENTER STATISTICS
     # =========================================================

@@ -343,6 +343,9 @@ def calculate_reference_station_scores(
             median_abs_residual = nan
             mean_abs_residual = nan
             rms_residual = nan
+        
+        if nObs < 10:
+            continue
 
         mean_distance = D.mean() if len(D) else nan
 
@@ -473,7 +476,9 @@ def finalized_inverted_stations(config, stage_n, run_n):
     ostations = [read_vstation(config, i) for i in osta_files]
     stations = []
     for vstations in ostations:
-        stations.append(DataFrame([i.dict() for i in vstations.stations]))
+        stations.append(
+            DataFrame([i.model_dump() for i in vstations.stations])
+        )
     ostations = concat(stations)
     calculate_average_corr(ostations, averaged_stafile)
 
@@ -491,15 +496,17 @@ def wrire_station(
     stations_sel_df = sorted_station_df.merge(
         stations_filtered, on="code", how="inner"
     )
-    p_delay = 0
-    s_delay = 0
+    # p_delay = 0
+    # s_delay = 0
     fmt = "(a4,f7.4,a1,1x,f8.4,a1,1x," "i4,1x,i1,1x,i3,1x,f5.2,2x,f5.2,3x,i1)"
 
     outfile = Path(outfile)
     outfile.parent.mkdir(parents=True, exist_ok=True)
 
     columns = ["code", "lat", "lon", "elv", "dist", "nObs", "score"]
-    stations_sel_df.to_csv(station_out_csv, index=False, columns=columns, float_format="%.3f")
+    stations_sel_df.to_csv(
+        station_out_csv, index=False, columns=columns, float_format="%.3f"
+    )
 
     with outfile.open("w") as f:
 
@@ -531,8 +538,8 @@ def wrire_station(
             model = 1
 
             # Station delays.
-            ptcor = float(p_delay)
-            stcor = float(s_delay)
+            ptcor = float(row["ptcorr"])
+            stcor = float(row["stcorr"])
 
             icc = int(row["icc"])
 
@@ -561,34 +568,48 @@ def wrire_station(
         f.write("\n")
 
 
-def prepare_station(config, stage_n, run_n=None):
+def prepare_station(config, stage_n, run_n=None, input_stage=None):
 
     if stage_n == 1:
 
+        root_dir = Path("outputs/stage_01")
+
         # inputs
-        station_input = Path("inputs") / "stations.csv"
         catalog_input = Path("inputs") / "catalog_qc.csv"
 
-        # outputs
-        root_dir = Path("outputs/stage_01")
-        station_csv_outfile = root_dir / "stations_sel.csv"
-        station_velest_outfile = root_dir / "stations.sta"
-
         # Read / Implement / Write
-        wrire_station(
-            config,
-            catalog_input,
-            station_input,
-            station_velest_outfile,
-            station_csv_outfile,
-        )
+        if run_n == 1:
+            # inputs
+            station_input = Path(config.INPUTS.stations)
+
+            # outputs
+            station_csv_outfile = root_dir / "stations_sel.csv"
+            station_velest_outfile = root_dir / "stations.sta"
+
+            # Read / Implement / Write
+            wrire_station(
+                config,
+                catalog_input,
+                station_input,
+                station_velest_outfile,
+                station_csv_outfile,
+            )
+        else:
+            station_input = (
+                root_dir / f"run_{run_n-1:02d}" / "summary" / "stations.sta"
+            )
+            station_outut = root_dir / "stations.sta"
+            copy(station_input, station_outut)
 
     elif stage_n == 2:
 
         # inputs
-        pre_run_n = config.STAGE_01.n_runs
+        if input_stage == 1:
+            pre_run_n = config.STAGE_01.n_runs
+        elif input_stage == 3:
+            pre_run_n = config.STAGE_03.n_runs
         station_input = (
-            Path("outputs/stage_01")
+            Path(f"outputs/stage_{input_stage:02d}")
             / f"run_{pre_run_n:02d}"
             / "summary"
             / "stations.sta"
@@ -605,12 +626,17 @@ def prepare_station(config, stage_n, run_n=None):
 
     if stage_n == 3:
 
-        # inputs
-        station_input = Path("outputs/stage_02") / "stations.sta"
-
         # outputs
         root_dir = Path("outputs/stage_03")
         run_dir = root_dir / f"run_{run_n:02d}"
+
+        # inputs
+        if run_n == 1:
+            station_input = Path("outputs/stage_02") / "stations.sta"
+        else:
+            station_input = (
+                root_dir / f"run_{run_n-1:02d}" / "summary" / "stations.sta"
+            )
 
         # Read / Implement / Write
         for n_model in range(1, config.STAGE_03.n_models + 1):
@@ -621,6 +647,7 @@ def prepare_station(config, stage_n, run_n=None):
 
         stg_03_run_n = config.STAGE_03.n_runs
 
+       
         # inputs
         station_input = (
             Path(f"outputs/stage_03/run_{stg_03_run_n:02d}/summary")
@@ -630,7 +657,7 @@ def prepare_station(config, stage_n, run_n=None):
         # outputs
         root_dir = Path("outputs/stage_04")
         run_dir = root_dir / f"run_{run_n:02d}"
-
+        
         # Read / Implement / Write
         copy(station_input, run_dir)
 

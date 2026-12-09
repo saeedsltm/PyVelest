@@ -1,30 +1,30 @@
 INPUTS:
-  catalog: inputs/select_NE.out
+  catalog: inputs/select.out
   stations: inputs/stations.csv
   vmodel: inputs/vmodel.dat
-  qc_check: false
+  qc_check: true
   
 STUDY_AREA:
-  min_lat: 32.00
-  max_lat: 39.00
-  min_lon: 54.00
-  max_lon: 62.00
-  min_dep: 1.00
-  max_dep: 50.00
+  min_lat: 34.75
+  max_lat: 36.50
+  min_lon: 51.00
+  max_lon: 53.00
+  min_dep: 0.00
+  max_dep: 30.00
   lat_hemisphere: N
   lon_hemisphere: E
-  stations_within: 700
+  stations_within: 150
   
 EVENT_SELECTION:
   max_events: 500
-  cell_count_lat: 70
-  cell_count_lon: 70
+  cell_count_lat: 15
+  cell_count_lon: 25
   cell_count_depth: 15
-  max_horizontal_error_km: 10.0
-  max_depth_error_km: 10.0
-  max_rms_sec: 0.5
+  max_horizontal_error_km: 15.0
+  max_depth_error_km: 15.0
+  max_rms_sec: 1.0
   max_gap_deg: 250
-  min_used_stations: 7
+  min_used_stations: 5
 
 REFERENCE_STATION:
   phase_count_weight: 0.45
@@ -34,22 +34,25 @@ REFERENCE_STATION:
 SYNTHETIC_MODELS:
   n_models: 50
   velocity_std: 0.10
-  depth_std: 0.5
+  depth_std: 1.0
+  average_method: "weighted" # "weighted" or "simple"
   seed: 1
-  velocity_threshold: 0.10
-  depth_threshold: 2.00
-  first_layer_dmp: 50
+  velocity_threshold: 0.2
+  depth_threshold: 2.0
+  first_layer_dmp: 1
   last_layer_dmp: 10
+  vp_vs_ratio: 1.73
+  phase_mode: 1 # 1 P-only, 2 Independent P&S, 3 S-derived using Vp/Vs
 
 STAGE_01:
-  n_runs: 3
+  n_runs: 5
 
 STAGE_02:
   n_runs: 3
 
 STAGE_03:
-  n_runs: 3
-  n_models: 25
+  n_runs: 2
+  n_models: 50
   
 STAGE_04:
   n_runs: 3
@@ -63,17 +66,19 @@ REPORT_SETTINGS:
 
 FIGURE_SETTINGS:
   # Seismicity map
-  min_sei_lat: 31.00
-  max_sei_lat: 39.00
-  min_sei_lon: 53.00
-  max_sei_lon: 61.00
+  min_sei_lat: 34.75
+  max_sei_lat: 36.50
+  min_sei_lon: 51.00
+  max_sei_lon: 53.00
   min_sei_depth: 0.0
   max_sei_depth: 30.0  
   # Velocity maps
-  min_vel_vp: 4.0
-  max_vel_vp: 8.5
+  min_vel_vp: 3.0
+  max_vel_vp: 9.0
   min_vel_depth: 0.0
-  max_vel_depth: 45.0
+  max_vel_depth: 60.0
+  # Data $ RMS
+  max_res: 0.5
 
 GLOBAL_SETTINGS:
-  clean_workspace: false
+  clean_workspace: true

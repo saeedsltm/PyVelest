@@ -1,7 +1,7 @@
 from pathlib import Path
 from shutil import copy
 
-from numpy import allclose, arange, array_equal
+from numpy import allclose, arange, array_equal, isfinite, isnan, nan
 from pandas import DataFrame, concat, read_csv
 
 from src.model.Models import LAYER, VMODEL
@@ -38,12 +38,11 @@ def simplify_model(
     simplified_modelfile,
     velocity_threshold=0.2,
     depth_threshold=None,
+    average_method="weighted",
 ):
     """
     Calculate the average velocity model from the last inversion
     iteration and simplify it by merging adjacent layers.
-
-    The first layer is always preserved and is never merged.
 
     Two adjacent layers can be merged based on either of the following
     criteria:
@@ -111,6 +110,11 @@ def simplify_model(
         layer is the mean of the two layer depths.
 
         If None, depth-based merging is disabled.
+    
+    average_method : str, default="weighted"
+        The averaging method. If "simple" was selected, a plain mean is used.
+        If "weighted" was selected, models are weighted by the inverse of
+        their final data RMS (``data_rms``).
 
     Returns
     -------
@@ -131,6 +135,7 @@ def simplify_model(
         "layer",
         "depth",
         "velocity",
+        "data_rms",
     }
 
     missing = required_columns.difference(df.columns)
@@ -149,27 +154,51 @@ def simplify_model(
 
     # Work on a copy so the input DataFrame is never modified.
     data = df.copy()
+    data["data_rms"] = data["data_rms"].astype(float)
 
     # =============================================================
-    # 2. Select last inversion iteration
+    # 1.5 Averaging
     # =============================================================
-
-    # valid = data[data["state_type"].isin(["iteration", "final_state"])]
-    # max_iter = valid["iteration"].max()
-    # if "final_state" in valid.loc[
-    #     valid["iteration"] == max_iter, "state_type"
-    # ].values:
-    #     selected_state = "final_state"
-    # else:
-    #     selected_state = "iteration"
+    def weighted_average(group, column, preserve_first=False, average_method="weighted"):
     
-    # data = valid.loc[
-    #     (valid["iteration"] == max_iter) &
-    #     (valid["state_type"] == selected_state)
-    # ].copy() 
+        # Preserve the original first-layer depth.
+        if preserve_first and column == "depth":
+            return group[column].iloc[0]
+    
+        # Simple arithmetic average.
+        if average_method == "simple":
+            return group[column].mean()
+    
+        # Validate averaging method.
+        if average_method != "weighted":
+            raise ValueError(
+                "average_method must be either 'weighted' or 'simple'."
+            )
+    
+        # Exclude invalid data-RMS values.
+        valid = group[
+            group["data_rms"].notna()
+            & isfinite(group["data_rms"])
+            & (group["data_rms"] >= 0)
+        ]
+    
+        # No valid RMS information: ordinary mean.
+        if valid.empty:
+            return group[column].mean()
+    
+        # Zero RMS models receive exclusive weighting.
+        zero_rms = valid[valid["data_rms"] == 0]
+    
+        if not zero_rms.empty:
+            return zero_rms[column].mean()
+    
+        # Inverse data-RMS weighting.
+        weights = 1.0 / valid["data_rms"]
+    
+        return (valid[column] * weights).sum() / weights.sum()
 
     # =============================================================
-    # 3. Check Vp and Vs availability
+    # 2. Check Vp and Vs availability
     # =============================================================
 
     models = set(data["model"].unique())
@@ -182,43 +211,67 @@ def simplify_model(
     has_vs = 2 in models
 
     # =============================================================
-    # 4. Average Vp
+    # 3. Average Vp
     # =============================================================
 
     vp = (
         data[data["model"] == 1]
-        .groupby("layer", as_index=False)
-        .agg(
-            depth=("depth", "mean"),
-            velocity=("velocity", "mean"),
+        .groupby("layer")
+        .apply(
+            lambda group: DataFrame(
+                {
+                    "depth": [
+                        weighted_average(
+                            group,
+                            "depth",
+                            preserve_first=(group.name == 1),
+                            average_method=average_method
+                        )
+                    ],
+                    "velocity": [
+                        weighted_average(group, "velocity")
+                    ],
+                }
+            ).iloc[0],
+            include_groups=False,
         )
+        .reset_index()
         .sort_values("layer")
         .reset_index(drop=True)
     )
 
     # =============================================================
-    # 5. Average Vs -- only if available
+    # 4. Average Vs -- only if available
     # =============================================================
 
-    if has_vs:
-
-        vs = (
-            data[data["model"] == 2]
-            .groupby("layer", as_index=False)
-            .agg(
-                depth=("depth", "mean"),
-                velocity=("velocity", "mean"),
-            )
-            .sort_values("layer")
-            .reset_index(drop=True)
+    vs = (
+        data[data["model"] == 2]
+        .groupby("layer")
+        .apply(
+            lambda group: DataFrame(
+                {
+                    "depth": [
+                        weighted_average(
+                            group,
+                            "depth",
+                            preserve_first=(group.name == 1),
+                            average_method=average_method
+                        )
+                    ],
+                    "velocity": [
+                        weighted_average(group, "velocity")
+                    ],
+                }
+            ).iloc[0],
+            include_groups=False,
         )
-
-    else:
-
-        vs = None
+        .reset_index()
+        .sort_values("layer")
+        .reset_index(drop=True)
+    )
 
     # =============================================================
-    # 6. Check Vp / Vs structure
+    # 5. Check Vp / Vs structure
     # =============================================================
 
     if has_vs:
@@ -236,7 +289,7 @@ def simplify_model(
             vs["depth"] = vp["depth"].copy()
 
     # =============================================================
-    # 7. Construct averaged DataFrame
+    # 6. Construct averaged DataFrame
     # =============================================================
 
     average_vp = DataFrame(
@@ -274,7 +327,7 @@ def simplify_model(
         average_df = average_vp.copy()
 
     # =============================================================
-    # 8. Create common layer representation
+    # 7. Create common layer representation
     # =============================================================
 
     layers = DataFrame(
@@ -289,7 +342,7 @@ def simplify_model(
         layers["vs"] = vs["velocity"].to_numpy(dtype=float)
 
     # =============================================================
-    # 9. Simplify the model
+    # 8. Simplify the model
     #
     # IMPORTANT:
     #
@@ -438,7 +491,7 @@ def simplify_model(
                 i += 1
 
     # =============================================================
-    # 10. Renumber layers
+    # 9. Renumber layers
     # =============================================================
 
     layers["layer"] = arange(
@@ -447,7 +500,7 @@ def simplify_model(
     )
 
     # =============================================================
-    # 11. Convert back to long DataFrame
+    # 10. Convert back to long DataFrame
     # =============================================================
 
     final_vp = DataFrame(
@@ -485,7 +538,7 @@ def simplify_model(
         final_df = final_vp.copy()
 
     # =============================================================
-    # 12. Save results
+    # 11. Save results
     # =============================================================
 
     average_df.to_csv(
@@ -499,7 +552,7 @@ def simplify_model(
     )
 
     # =============================================================
-    # 13. Return results
+    # 12. Return results
     # =============================================================
 
     return average_df, final_df
@@ -539,7 +592,7 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
         int(model_df.shape[0] / 2)
         if 2 in model_df.model.values
         else model_df.shape[0]
-    )    
+    )
     for r, row in model_df.iterrows():
         if row.model == 1:
             layer = LAYER.model_validate(
@@ -551,7 +604,7 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
                         if r == 0
                         else (
                             last_layer_dmp
-                            if r == (vmodel.n_layers - 1)
+                            if r == vmodel.n_layers - 1
                             else 1.0
                         )
                     ),
@@ -569,7 +622,11 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
                         if r == vmodel.n_layers
                         else (
                             last_layer_dmp
-                            if r == (vmodel.n_layers - 1) * 2
+                            if r == (
+                                2 * (vmodel.n_layers - 1)
+                                if vmodel.n_layers % 2 != 0
+                                else 2 * vmodel.n_layers - 1
+                            )
                             else 1.0
                         )
                     ),
@@ -579,7 +636,7 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
     write_vmodel(vmodel, final_modelfile)
 
 
-def prepare_model(config, stage_n, run_n=None):
+def prepare_model(config, stage_n, run_n=None, input_stage=None):
     if stage_n == 1:
 
         # outputs
@@ -588,16 +645,19 @@ def prepare_model(config, stage_n, run_n=None):
 
         # Read / Implement / Write
         if run_n == 1:
-            vmodel_input = Path("inputs") / "vmodel.dat"
+            vmodel_input = Path(config.INPUTS.vmodel)
+            vmodel = read_vmodel(vmodel_input)
+            if config.SYNTHETIC_MODELS.phase_mode == 1:
+                vmodel.layers_vs = []
         else:
             vmodel_input = (
                 rootout / f"run_{run_n-1:02d}" / "summary" / "model.mod"
             )
+            vmodel = read_vmodel(vmodel_input)
         n_models = config.SYNTHETIC_MODELS.n_models
         velocity_std = config.SYNTHETIC_MODELS.velocity_std
         depth_std = config.SYNTHETIC_MODELS.depth_std
-        seed = config.SYNTHETIC_MODELS.seed
-        vmodel = read_vmodel(vmodel_input)
+        seed = config.SYNTHETIC_MODELS.seed + 100 * stage_n + run_n
         vmodels = vmodel.generate_random_models(
             n_models, velocity_std, depth_std, seed
         )
@@ -609,9 +669,12 @@ def prepare_model(config, stage_n, run_n=None):
     elif stage_n == 2:
 
         # inputs
-        pre_run_n = config.STAGE_01.n_runs
+        if input_stage == 1:
+            pre_run_n = config.STAGE_01.n_runs
+        elif input_stage == 3:
+            pre_run_n = config.STAGE_03.n_runs
         model_input = (
-            Path("outputs/stage_01")
+            Path(f"outputs/stage_{input_stage:02d}")
             / f"run_{pre_run_n:02d}"
             / "summary"
             / "model.mod"
@@ -639,7 +702,7 @@ def prepare_model(config, stage_n, run_n=None):
         n_models = config.STAGE_03.n_models
         velocity_std = config.SYNTHETIC_MODELS.velocity_std
         depth_std = config.SYNTHETIC_MODELS.depth_std
-        seed = config.SYNTHETIC_MODELS.seed
+        seed = config.SYNTHETIC_MODELS.seed + 100 * stage_n + run_n
         vmodel = read_vmodel(vmodel_input)
         vmodels = vmodel.generate_random_models(
             n_models, velocity_std, depth_std, seed
@@ -684,6 +747,160 @@ def prepare_model(config, stage_n, run_n=None):
         copy(model_input, run_dir)
 
 
+def _read_attempts(velocity_states_file):
+    """Read the sibling attempts.csv, or return None if unavailable."""
+
+    attempts_file = Path(velocity_states_file).parent / "attempts.csv"
+
+    if not attempts_file.exists():
+        return None
+
+    attempts = read_csv(attempts_file)
+
+    return attempts if not attempts.empty else None
+
+
+def _rms_for_iteration(attempts, iteration):
+    """Data RMS reported at a given inversion iteration."""
+
+    if attempts is None:
+        return nan
+
+    rows = attempts[
+        (attempts["backup"] == 0) & (attempts["iteration"] == iteration)
+    ]
+
+    return float(rows["rms_residual"].iloc[-1]) if not rows.empty else nan
+
+
+def _rms_accepted_upto(attempts, iteration):
+    """Data RMS of the last accepted solution at or before an iteration.
+
+    A ``final_state`` row reflects the model reverted after a rejected step,
+    so it is scored by the accepted solution it fell back to.
+    """
+
+    if attempts is None:
+        return nan
+
+    rows = attempts[
+        (attempts["backup"] == 0)
+        & attempts["accepted"]
+        & (attempts["iteration"] <= iteration)
+    ]
+
+    if rows.empty:
+        return _rms_for_iteration(attempts, iteration)
+
+    return float(rows["rms_residual"].iloc[-1])
+
+
+def _select_model_state(velocity_states_file):
+    """Select the emitted velocity state with the lowest data RMS.
+
+    Velocity states are printed at each velocity inversion (cadence set by
+    ``invert_ratio_every``) plus a final state after a rejected step. Each
+    state is scored by the data RMS of the corresponding accepted solution,
+    and the best-fitting state is returned.
+    """
+
+    states = read_csv(velocity_states_file)
+
+    if "state_type" not in states.columns:
+        return None
+
+    valid = states[states["state_type"].isin(["iteration", "final_state"])]
+
+    if valid.empty:
+        return None
+
+    attempts = _read_attempts(velocity_states_file)
+
+    candidates = []
+
+    for (iteration, state_type), group in valid.groupby(
+        ["iteration", "state_type"]
+    ):
+        iteration = int(iteration)
+
+        if state_type == "iteration":
+            rms = _rms_for_iteration(attempts, iteration)
+        else:
+            rms = _rms_accepted_upto(attempts, iteration)
+
+        candidates.append((rms, group))
+
+    scored = [c for c in candidates if not isnan(c[0])]
+
+    if scored:
+        data_rms, selected = min(scored, key=lambda c: c[0])
+    else:
+        data_rms, selected = candidates[-1]
+
+    selected = selected.copy()
+    selected["data_rms"] = data_rms
+
+    return selected
+
+
+def report_velocity_stability(config):
+    """Write layer-by-layer stage-04 velocity changes against run_00.
+
+    run_00 is the zero-perturbation control; each perturbed run is compared
+    using the velocity state with the minimum data RMS.
+    """
+
+    root = Path("outputs/stage_04")
+    control = _select_model_state(root / "run_00" / "velocity_states.csv")
+
+    if control is None:
+        raise ValueError("Stage-04 control run has no velocity states.")
+
+    control = control.set_index(["model", "layer"])["velocity"]
+
+    rows = []
+
+    for run_n in range(1, config.STAGE_04.n_runs + 1):
+        state = _select_model_state(
+            root / f"run_{run_n:02d}" / "velocity_states.csv"
+        )
+
+        if state is None:
+            raise ValueError(f"Stage-04 run {run_n} has no velocity states.")
+
+        for _, layer in state.iterrows():
+            model = int(layer["model"])
+            ilayer = int(layer["layer"])
+            velocity_control = float(control.loc[(model, ilayer)])
+            velocity = float(layer["velocity"])
+            rows.append(
+                {
+                    "run": run_n,
+                    "model": model,
+                    "layer": ilayer,
+                    "depth": float(layer["depth"]),
+                    "control_velocity": velocity_control,
+                    "velocity": velocity,
+                    "delta": velocity - velocity_control,
+                    "delta_percent": (
+                        100.0 * (velocity - velocity_control) / velocity_control
+                    ),
+                }
+            )
+
+    table = (
+        DataFrame(rows)
+        .sort_values(["run", "model", "layer"])
+        .reset_index(drop=True)
+    )
+
+    outfile = root / "velocity_stability.csv"
+    table.to_csv(outfile, index=False, float_format="%.4f")
+    print(f"+++ Velocity stability table written to {outfile}")
+
+    return table
+
+
 def finalized_inverted_models(config, stage_n, run_n):
 
     if stage_n == 1:
@@ -694,7 +911,8 @@ def finalized_inverted_models(config, stage_n, run_n):
     run_dir = root / f"run_{run_n:02d}"
 
     # inputs
-    omodels_files = sorted(run_dir.rglob("velocity_summary.csv"))
+    omodels_files = sorted(run_dir.rglob("velocity_states.csv"))
+    average_method = config.SYNTHETIC_MODELS.average_method
 
     # outputs
     averaged_modelfile = run_dir / "summary" / "averaged.csv"
@@ -704,21 +922,18 @@ def finalized_inverted_models(config, stage_n, run_n):
     # processing
     omodels = []
     for omodel_file in omodels_files:
-        omodel = read_csv(omodel_file)
-        valid = omodel[omodel["state_type"].isin(["iteration", "final_state"])]
-        max_iter = valid["iteration"].max()
-        if "final_state" in valid.loc[
-            valid["iteration"] == max_iter, "state_type"
-        ].values:
-            selected_state = "final_state"
-        else:
-            selected_state = "iteration"
-        
-        omodel = valid.loc[
-            (valid["iteration"] == max_iter) &
-            (valid["state_type"] == selected_state)
-        ]        
-        omodels.append(omodel)    
+        omodel = _select_model_state(omodel_file)
+        if omodel is None:
+            continue
+        omodels.append(omodel)
+
+    if not omodels:
+        raise ValueError(
+            f"No velocity states found under {run_dir}. "
+            "Stages 1 and 3 require velocity inversion; check "
+            "'invert_ratio_every' and 'maximum_iterations'."
+        )
+
     omodels = concat(omodels)
 
     velocity_threshold = config.SYNTHETIC_MODELS.velocity_threshold
@@ -729,5 +944,6 @@ def finalized_inverted_models(config, stage_n, run_n):
         simplified_modelfile,
         velocity_threshold,
         depth_threshold,
+        average_method
     )
     simplified2vmodel(config, simplified_modelfile, final_modelfile)

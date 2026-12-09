@@ -1,3 +1,4 @@
+from os.path import relpath
 from pathlib import Path
 
 import yaml
@@ -12,7 +13,25 @@ def _bool(x: bool) -> int:
     return int(bool(x))
 
 
+def _file(value, base: Path) -> str:
+    """Write a path relative to the control file's directory.
+
+    Each VELEST process runs inside that directory, so relative paths resolve
+    correctly and stay short: VELEST stores filenames in character*80
+    (``vel_com.f``) and silently truncates longer ones. Blank fields are
+    passed through untouched.
+    """
+    if isinstance(value, Path):
+        return relpath(value.resolve(), start=base)
+    if isinstance(value, str) and value.strip():
+        return relpath(Path(value).resolve(), start=base)
+    return str(value)
+
+
 def write_cmn(config: VELEST_CONFIG, outfile: Path):
+
+    outfile = Path(outfile)
+    base = outfile.resolve().parent
 
     lines = []
 
@@ -196,15 +215,15 @@ def write_cmn(config: VELEST_CONFIG, outfile: Path):
 
     lines.extend(
         [
-            str(inp.velocity_model),
-            str(inp.stations),
-            str(inp.seismo),
-            str(inp.region_names),
-            str(inp.region_coordinates),
-            str(inp.topography_primary),
-            str(inp.topography_secondary),
-            str(inp.earthquakes),
-            str(inp.shots),
+            _file(inp.velocity_model, base),
+            _file(inp.stations, base),
+            _file(inp.seismo, base),
+            _file(inp.region_names, base),
+            _file(inp.region_coordinates, base),
+            _file(inp.topography_primary, base),
+            _file(inp.topography_secondary, base),
+            _file(inp.earthquakes, base),
+            _file(inp.shots, base),
         ]
     )
 
@@ -216,18 +235,18 @@ def write_cmn(config: VELEST_CONFIG, outfile: Path):
 
     lines.extend(
         [
-            str(out.main_output),
-            str(out.single_event_locations),
-            str(out.cnv_output),
-            str(out.station_output),
-            str(out.summary_output),
-            str(out.ray_output),
-            str(out.derivative_output),
-            str(out.averaging_kernel_output),
-            str(out.dirichlet_output),
-            str(out.reflection_output),
-            str(out.refraction_output),
-            str(out.residual_output),
+            _file(out.main_output, base),
+            _file(out.single_event_locations, base),
+            _file(out.cnv_output, base),
+            _file(out.station_output, base),
+            _file(out.summary_output, base),
+            _file(out.ray_output, base),
+            _file(out.derivative_output, base),
+            _file(out.averaging_kernel_output, base),
+            _file(out.dirichlet_output, base),
+            _file(out.reflection_output, base),
+            _file(out.refraction_output, base),
+            _file(out.residual_output, base),
         ]
     )
 
@@ -240,6 +259,8 @@ def prepare_cmn(config, stage_n, run_n=None):
 
     origin_lon = mean([config.STUDY_AREA.min_lon, config.STUDY_AREA.max_lon])
     origin_lat = mean([config.STUDY_AREA.min_lat, config.STUDY_AREA.max_lat])
+    vp_vs_ratio = config.SYNTHETIC_MODELS.vp_vs_ratio
+    phase_mode = config.SYNTHETIC_MODELS.phase_mode
     if config.STUDY_AREA.lon_hemisphere == "E":
         origin_lon *= -1
 
@@ -268,11 +289,13 @@ def prepare_cmn(config, stage_n, run_n=None):
             VelestConfig.RELOCATION.maximum_distance = (
                 config.STUDY_AREA.stations_within
             )
+            VelestConfig.VELOCITY.phase_mode = phase_mode
+            VelestConfig.VELOCITY.vp_vs_ratio = vp_vs_ratio
             VelestConfig.INPUT_FILE.velocity_model = model_dir / "model.mod"
             VelestConfig.INPUT_FILE.stations = root / "stations.sta"
             VelestConfig.INPUT_FILE.earthquakes = root / "select.cnv"
             VelestConfig.OUTPUT_FILE.main_output = model_dir / "velout.inv"
-            VelestConfig.OUTPUT_FILE.cnv_output = model_dir / "velout.cnv"
+            VelestConfig.OUTPUT_FILE.cnv_output = ""
             VelestConfig.OUTPUT_FILE.station_output = model_dir / "velout.sta"
             VelestConfig.OUTPUT_FILE.summary_output = model_dir / "velout.smp"
             VelestConfig.OUTPUT_FILE.ray_output = model_dir / "velout.ray"
@@ -299,6 +322,8 @@ def prepare_cmn(config, stage_n, run_n=None):
         VelestConfig.RELOCATION.maximum_distance = (
             config.STUDY_AREA.stations_within
         )
+        VelestConfig.VELOCITY.phase_mode = phase_mode
+        VelestConfig.VELOCITY.vp_vs_ratio = vp_vs_ratio
         VelestConfig.INPUT_FILE.velocity_model = rootout / "model.mod"
         VelestConfig.INPUT_FILE.stations = rootout / "stations.sta"
         VelestConfig.INPUT_FILE.earthquakes = rootout / "original.cnv"
@@ -337,11 +362,13 @@ def prepare_cmn(config, stage_n, run_n=None):
             VelestConfig.RELOCATION.maximum_distance = (
                 config.STUDY_AREA.stations_within
             )
+            VelestConfig.VELOCITY.phase_mode = phase_mode
+            VelestConfig.VELOCITY.vp_vs_ratio = vp_vs_ratio
             VelestConfig.INPUT_FILE.velocity_model = model_dir / "model.mod"
             VelestConfig.INPUT_FILE.stations = model_dir / "stations.sta"
             VelestConfig.INPUT_FILE.earthquakes = model_dir / "select.cnv"
             VelestConfig.OUTPUT_FILE.main_output = model_dir / "velout.inv"
-            VelestConfig.OUTPUT_FILE.cnv_output = model_dir / "velout.cnv"
+            VelestConfig.OUTPUT_FILE.cnv_output = ""
             VelestConfig.OUTPUT_FILE.station_output = model_dir / "velout.sta"
             VelestConfig.OUTPUT_FILE.summary_output = model_dir / "velout.smp"
             VelestConfig.OUTPUT_FILE.ray_output = model_dir / "velout.ray"
@@ -372,6 +399,8 @@ def prepare_cmn(config, stage_n, run_n=None):
         VelestConfig.RELOCATION.maximum_distance = (
             config.STUDY_AREA.stations_within
         )
+        VelestConfig.VELOCITY.phase_mode = phase_mode
+        VelestConfig.VELOCITY.vp_vs_ratio = vp_vs_ratio
         VelestConfig.INPUT_FILE.velocity_model = run_dir / "model.mod"
         VelestConfig.INPUT_FILE.stations = run_dir / "stations.sta"
         VelestConfig.INPUT_FILE.earthquakes = run_dir / "perturb.cnv"
@@ -403,6 +432,8 @@ def prepare_cmn(config, stage_n, run_n=None):
         VelestConfig.RELOCATION.maximum_distance = (
             config.STUDY_AREA.stations_within
         )
+        VelestConfig.VELOCITY.phase_mode = phase_mode
+        VelestConfig.VELOCITY.vp_vs_ratio = vp_vs_ratio
         VelestConfig.INPUT_FILE.velocity_model = rootout / "model.mod"
         VelestConfig.INPUT_FILE.stations = rootout / "stations.sta"
         VelestConfig.INPUT_FILE.earthquakes = rootout / "original.cnv"

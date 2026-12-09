@@ -75,12 +75,15 @@ class SYNTHETIC_MODELS_(BaseModel):
     n_models: int = Field(default=12, ge=1)
     velocity_std: float = Field(default=0.2, ge=0.0)
     depth_std: float = Field(default=2.0, ge=0.0)
+    average_method: str = Field(default="weighted")
     seed: int = Field(default=1, ge=0.0)
     layer_count: int = Field(default=12, ge=2)
     velocity_threshold: float = Field(default=0.2, ge=0.0)
     depth_threshold: float = Field(default=3.0, ge=0.0)
     first_layer_dmp: int = Field(default=50, ge=0)
     last_layer_dmp: int = Field(default=10, ge=0)
+    vp_vs_ratio: Optional[float] = Field(default=1.73, ge=1.0)
+    phase_mode: int = Field(default=1, ge=1, le=3)
 
 
 class STAGE_01_(BaseModel):
@@ -131,6 +134,7 @@ class FIGURE_SETTINGS_(BaseModel):
     max_vel_vp: float = Field(default=8.5, le=9.0)
     min_vel_depth: float = Field(default=0.0, ge=0.0)
     max_vel_depth: float = Field(default=45.0, le=99.9)
+    max_res: float = Field(default=1.0, ge=0.0)
 
 
 class GLOBAL_SETTINGS_(BaseModel):
@@ -660,7 +664,7 @@ class RELOCATION_(BaseModel):
     use_topography: bool = False  # itopo
     minimum_depth: float = Field(ge=-5.0, le=50.0)  # zmininput
     velocity_adjustment: float = Field(ge=0.0, le=2.0)  # veladj
-    depth_adjustment: float = Field(ge=0.0, le=5.0)  # zadj
+    depth_adjustment: float = Field(ge=0.0, le=10.0)  # zadj
     allow_low_velocity_layers: bool = False  # lowveloclay
 
 
@@ -670,9 +674,9 @@ class RELOCATION_(BaseModel):
 
 
 class VELOCITY_(BaseModel):
-    phase_mode: int = Field(ge=1, le=3)  # nsp
+    phase_mode: Optional[int] = Field(default=1, ge=1, le=3)  # nsp
     s_weight_factor: float = 1.0  # swtfac
-    vp_vs_ratio: float = 1.73  # vpvs
+    vp_vs_ratio: Optional[float] = Field(default=1.73, ge=1.0)
     number_of_models: int = Field(ge=1, le=2)  # nmod
 
 
