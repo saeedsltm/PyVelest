@@ -110,7 +110,7 @@ def simplify_model(
         layer is the mean of the two layer depths.
 
         If None, depth-based merging is disabled.
-    
+
     average_method : str, default="weighted"
         The averaging method. If "simple" was selected, a plain mean is used.
         If "weighted" was selected, models are weighted by the inverse of
@@ -159,42 +159,44 @@ def simplify_model(
     # =============================================================
     # 1.5 Averaging
     # =============================================================
-    def weighted_average(group, column, preserve_first=False, average_method="weighted"):
-    
+    def weighted_average(
+        group, column, preserve_first=False, average_method="weighted"
+    ):
+
         # Preserve the original first-layer depth.
         if preserve_first and column == "depth":
             return group[column].iloc[0]
-    
+
         # Simple arithmetic average.
         if average_method == "simple":
             return group[column].mean()
-    
+
         # Validate averaging method.
         if average_method != "weighted":
             raise ValueError(
                 "average_method must be either 'weighted' or 'simple'."
             )
-    
+
         # Exclude invalid data-RMS values.
         valid = group[
             group["data_rms"].notna()
             & isfinite(group["data_rms"])
             & (group["data_rms"] >= 0)
         ]
-    
+
         # No valid RMS information: ordinary mean.
         if valid.empty:
             return group[column].mean()
-    
+
         # Zero RMS models receive exclusive weighting.
         zero_rms = valid[valid["data_rms"] == 0]
-    
+
         if not zero_rms.empty:
             return zero_rms[column].mean()
-    
+
         # Inverse data-RMS weighting.
         weights = 1.0 / valid["data_rms"]
-    
+
         return (valid[column] * weights).sum() / weights.sum()
 
     # =============================================================
@@ -225,12 +227,10 @@ def simplify_model(
                             group,
                             "depth",
                             preserve_first=(group.name == 1),
-                            average_method=average_method
+                            average_method=average_method,
                         )
                     ],
-                    "velocity": [
-                        weighted_average(group, "velocity")
-                    ],
+                    "velocity": [weighted_average(group, "velocity")],
                 }
             ).iloc[0],
             include_groups=False,
@@ -255,12 +255,10 @@ def simplify_model(
                             group,
                             "depth",
                             preserve_first=(group.name == 1),
-                            average_method=average_method
+                            average_method=average_method,
                         )
                     ],
-                    "velocity": [
-                        weighted_average(group, "velocity")
-                    ],
+                    "velocity": [weighted_average(group, "velocity")],
                 }
             ).iloc[0],
             include_groups=False,
@@ -585,14 +583,17 @@ def write_vmodel(vmodel: VMODEL, vmodelout: str | Path):
 def simplified2vmodel(config, simplified_modelfile, final_modelfile):
     first_layer_dmp = config.SYNTHETIC_MODELS.first_layer_dmp
     last_layer_dmp = config.SYNTHETIC_MODELS.last_layer_dmp
+
     vmodel = VMODEL.model_construct()
     model_df = read_csv(simplified_modelfile)
+
     vmodel.model_name = "Simplified"
     vmodel.n_layers = (
         int(model_df.shape[0] / 2)
         if 2 in model_df.model.values
         else model_df.shape[0]
     )
+
     for r, row in model_df.iterrows():
         if row.model == 1:
             layer = LAYER.model_validate(
@@ -603,16 +604,14 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
                         first_layer_dmp
                         if r == 0
                         else (
-                            last_layer_dmp
-                            if r == vmodel.n_layers - 1
-                            else 1.0
+                            last_layer_dmp if r == vmodel.n_layers - 1 else 1.0
                         )
                     ),
                 }
             )
             vmodel.layers_vp.append(layer)
+
         elif row.model == 2:
-            # vmodel.n_layers /= 2
             layer = LAYER.model_validate(
                 {
                     "vel": row.velocity,
@@ -621,18 +620,13 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
                         first_layer_dmp
                         if r == vmodel.n_layers
                         else (
-                            last_layer_dmp
-                            if r == (
-                                2 * (vmodel.n_layers - 1)
-                                if vmodel.n_layers % 2 != 0
-                                else 2 * vmodel.n_layers - 1
-                            )
-                            else 1.0
+                            last_layer_dmp if r == 2 * vmodel.n_layers else 1.0
                         )
                     ),
                 }
             )
             vmodel.layers_vs.append(layer)
+
     write_vmodel(vmodel, final_modelfile)
 
 
@@ -883,7 +877,9 @@ def report_velocity_stability(config):
                     "velocity": velocity,
                     "delta": velocity - velocity_control,
                     "delta_percent": (
-                        100.0 * (velocity - velocity_control) / velocity_control
+                        100.0
+                        * (velocity - velocity_control)
+                        / velocity_control
                     ),
                 }
             )
@@ -944,6 +940,6 @@ def finalized_inverted_models(config, stage_n, run_n):
         simplified_modelfile,
         velocity_threshold,
         depth_threshold,
-        average_method
+        average_method,
     )
     simplified2vmodel(config, simplified_modelfile, final_modelfile)

@@ -38,6 +38,11 @@ def check_qc(config, catalog):
     n_bad_phases = 0
 
     for event in catalog:
+        
+        if event.event_type == "explosion":
+            quilified_cat.events.remove(event)
+            n_bad_events += 1
+            continue
 
         po = event.preferred_origin()
 

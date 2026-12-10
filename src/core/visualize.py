@@ -18,6 +18,7 @@ from pandas import concat, read_csv
 from scipy.stats import median_abs_deviation
 from ultraplot import Figure
 from scipy.ndimage import gaussian_filter
+import cartopy.mpl.ticker as cticker
 
 from src.io.model import read_vmodel
 
@@ -84,12 +85,12 @@ def plot_events(config, stage_n=3):
     )
 
     # Two stacked maps: initial catalog on top, relocated catalog below.
-    axes = fig.add_subplots(
-        axes_shape,
-        proj=["cyl", "cyl"],
-        aspect="equal"
-    )
+    axes = fig.add_subplots(axes_shape, proj=["cyl", "cyl"], aspect="equal")
 
+    for ax in axes:
+        for spine in ax.spines.values():
+            spine.set_linewidth(0.3)
+        
     # ---------------------------------------------------------
     # Basemap
     # ---------------------------------------------------------
@@ -130,12 +131,18 @@ def plot_events(config, stage_n=3):
         # Ultraplot draws its own major/minor gridliners on geo axes; style
         # those instead of adding a second graticule.
         ax.format(
-            lonlocator=("multiple", 1.0),
-            latlocator=("multiple", 1.0),
+            lonlocator=("multiple", 0.3),
+            latlocator=("multiple", 0.3),
             lonlabels="b",
             latlabels="l",
-            lonformatter="deglon",
-            latformatter="deglat",
+            lonformatter=cticker.LongitudeFormatter(
+                number_format=".1f",
+                degree_symbol="°",
+            ),
+            latformatter=cticker.LongitudeFormatter(
+                number_format=".1f",
+                degree_symbol="°",
+            ),
             dms=False,
             grid=True,
             gridlinestyle=":",
@@ -155,13 +162,13 @@ def plot_events(config, stage_n=3):
         events = ax.scatter(
             cat.lon.values,
             cat.lat.values,
-            s=cat.mag.values * 0.1,
+            s=cat.mag.values**2 * 0.1,
             c=cat.dep.values,
             lw=0.1,
             ec="k",
             vmin=min_depth,
             vmax=max_depth,
-            cmap="Spectral_r",
+            cmap="hawaii_r",
         )
         cbar = ax.colorbar(
             events,
@@ -188,12 +195,12 @@ def plot_events(config, stage_n=3):
                 else stations_sel.nObs.values
             ),
             m="^",
-            lw=0.1,
+            lw=0.2,
             ec="k",
             vmin=(-1 if stage_n == 5 else 0),
             vmax=(1 if stage_n == 5 else stations_sel.nObs.max()),
             joinstyle="miter",
-            cmap="negpos" if stage_n == 5 else "Spectral_r",
+            cmap="negpos" if stage_n == 5 else "sunrise",
         )
         cbar = ax.colorbar(
             stations,
@@ -207,7 +214,7 @@ def plot_events(config, stage_n=3):
             frame=False,
         )
         cbar.ax.yaxis.set_label_position("left")
-        cbar.ax.yaxis.labelpad = 6        
+        cbar.ax.yaxis.labelpad = 6
 
     draw_map(axes[0, 0], cat_ini)
     draw_map(axes[1, 0], cat_sel)
@@ -216,7 +223,7 @@ def plot_events(config, stage_n=3):
     # Depth histograms as small insets
     # ---------------------------------------------------------
 
-    dep_bins = arange(min_depth, max_depth + 1, 1)
+    dep_bins = arange(min_depth, max_depth + 2, 2)
     hist_max = 0
 
     inset_axes = []
@@ -224,18 +231,18 @@ def plot_events(config, stage_n=3):
     for ax, cat in zip(axes[:, 0], (cat_ini, cat_sel)):
 
         ins = ax.inset_axes(
-            [0.735, 0.725, 0.245, 0.25],
+            [0.75, 0.725, 0.20, 0.25],
             transform="axes",
             projection="cartesian",
             zorder=10,
         )
-        
+
         # Hide right and bottom spines
         ins.spines["right"].set_visible(False)
         ins.spines["bottom"].set_visible(False)
-        
+
         # Transparent background
-        ins.patch.set_alpha(0)        
+        ins.patch.set_alpha(0)
 
         # Major ticks
         ins.tick_params(
@@ -246,7 +253,7 @@ def plot_events(config, stage_n=3):
             width=0.25,
             pad=0.8,
         )
-        
+
         # Minor ticks
         ins.tick_params(
             axis="both",
@@ -513,17 +520,17 @@ def plot_models(config, stage_n, run_n):
     # ---------------------------------------------------------
     # Axes
     # ---------------------------------------------------------
-    
+
     ax.invert_yaxis()
-    
+
     # Hide right and bottom spines
     ax.spines["right"].set_visible(False)
     ax.spines["bottom"].set_visible(False)
-    
+
     # ---------------------------------------------------------
     # Ticks
     # ---------------------------------------------------------
-    
+
     ax.tick_params(
         axis="both",
         which="major",
@@ -538,7 +545,7 @@ def plot_models(config, stage_n, run_n):
         labeltop=True,
         labelbottom=False,
     )
-    
+
     ax.tick_params(
         axis="both",
         which="minor",
@@ -550,13 +557,13 @@ def plot_models(config, stage_n, run_n):
         left=True,
         right=False,
     )
-    
+
     ax.minorticks_on()
-    
+
     # ---------------------------------------------------------
     # Formatter
     # ---------------------------------------------------------
-    
+
     ax.format(
         xlabel="Vp (km/s)",
         xlabelweight="bold",
@@ -566,7 +573,7 @@ def plot_models(config, stage_n, run_n):
         ylabelweight="bold",
         ylim=ylim,
     )
-    
+
     # Move X-axis label to top
     ax.xaxis.set_label_position("top")
 
@@ -717,7 +724,7 @@ def plot_statistics(config, stage_n):
     it_max = max(datavar.index.max() for datavar, _ in stats.values())
 
     for ax in (ax_left, ax_right):
-        ax.format(xlocator=arange(int(it_min), int(it_max)+1, 2), fontsize=6)
+        ax.format(xlocator=arange(int(it_min), int(it_max) + 1, 2), fontsize=6)
 
     # ---------------------------------------------------------
     # Ticks and grid
@@ -813,7 +820,7 @@ def plot_dislocations(config, stage_n, run_n):
     min_gap = 50
     max_gap = config.EVENT_SELECTION.max_gap_deg
     min_mds = 0
-    max_mds = 200
+    max_mds = 60
 
     # ------------------------------------------------------------------
     # Dislocations
@@ -884,7 +891,7 @@ def plot_dislocations(config, stage_n, run_n):
                 if j < 2
                 else dis_prt[component].values
             ),
-            s=cat_ini.mag.values * 0.01,
+            s=cat_ini.mag.values**2 * 0.1,
             c=color_prt,
             lw=0.1,
             ec="k",
@@ -900,7 +907,7 @@ def plot_dislocations(config, stage_n, run_n):
                 if j < 2
                 else dis_fin[component].values
             ),
-            s=cat_ini.mag.values * 0.01,
+            s=cat_ini.mag.values**2 * 0.1,
             c=color_fin,
             lw=0.1,
             ec="k",
@@ -1262,7 +1269,7 @@ def plot_loc_unc(config):
     png_file = Path("figures/unc_03.png")
     axes_shape = array(
         [
-            #[1, 2] if config.SYNTHETIC_MODELS.phase_mode > 1 else [1],
+            # [1, 2] if config.SYNTHETIC_MODELS.phase_mode > 1 else [1],
             [1]
         ]
     )
@@ -1291,7 +1298,8 @@ def plot_loc_unc(config):
             filled=True,
             edgecolor="w",
             color="gray",
-            label="P-phase"
+            label="P-phase",
+            alpha=0.75,
         )
 
         if config.SYNTHETIC_MODELS.phase_mode > 1:
@@ -1304,7 +1312,8 @@ def plot_loc_unc(config):
                 filled=True,
                 edgecolor="w",
                 color="khaki",
-                label="S-phase"
+                label="S-phase",
+                alpha=0.75,
             )
         axs[0].legend(loc="ur", ncol=1, frame=False)
 
