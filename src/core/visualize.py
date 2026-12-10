@@ -131,8 +131,8 @@ def plot_events(config, stage_n=3):
         # Ultraplot draws its own major/minor gridliners on geo axes; style
         # those instead of adding a second graticule.
         ax.format(
-            lonlocator=("multiple", 0.3),
-            latlocator=("multiple", 0.3),
+            lonlocator=("multiple", 1.0),
+            latlocator=("multiple", 1.0),
             lonlabels="b",
             latlabels="l",
             lonformatter=cticker.LongitudeFormatter(
@@ -820,7 +820,7 @@ def plot_dislocations(config, stage_n, run_n):
     min_gap = 50
     max_gap = config.EVENT_SELECTION.max_gap_deg
     min_mds = 0
-    max_mds = 60
+    max_mds = 200
 
     # ------------------------------------------------------------------
     # Dislocations

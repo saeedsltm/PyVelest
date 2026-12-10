@@ -588,11 +588,7 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
     model_df = read_csv(simplified_modelfile)
 
     vmodel.model_name = "Simplified"
-    vmodel.n_layers = (
-        int(model_df.shape[0] / 2)
-        if 2 in model_df.model.values
-        else model_df.shape[0]
-    )
+    vmodel.n_layers = model_df.layer.max()
 
     for r, row in model_df.iterrows():
         if row.model == 1:
@@ -620,7 +616,9 @@ def simplified2vmodel(config, simplified_modelfile, final_modelfile):
                         first_layer_dmp
                         if r == vmodel.n_layers
                         else (
-                            last_layer_dmp if r == 2 * vmodel.n_layers else 1.0
+                            last_layer_dmp
+                            if r == 2 * vmodel.n_layers - 1
+                            else 1.0
                         )
                     ),
                 }
